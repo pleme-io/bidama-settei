@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "bluefile_b3": "b3:e93c577a7dedd70c3ae1e4589b91a93f5d948911bf53e633e708bb5a70bc2899",
+  "manifest": {
+    "schema": 1,
+    "name": "bidama-settei",
+    "version": "0.1.0",
+    "needs": {},
+    "when": "anytime",
+    "sources": {},
+    "packages": [
+      "bidamas"
+    ],
+    "runs": {},
+    "tools": [],
+    "checks": {
+      "heni-mutations": {
+        "file": "gen/heni-gate.b",
+        "inputs": [
+          "bidamas",
+          "heni"
+        ]
+      }
+    },
+    "apps": {},
+    "catalog": "bidamas/CATALOG.md",
+    "coverage": "gen/test-beside.b"
+  },
+  "sources": {}
+}

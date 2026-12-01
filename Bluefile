@@ -1,0 +1,7 @@
+package("bidama-settei", "0.1.0")
+
+packages("bidamas")
+catalog("bidamas/CATALOG.md")
+coverage("gen/test-beside.b")
+
+check("heni-mutations", "gen/heni-gate.b", %w[bidamas heni])
