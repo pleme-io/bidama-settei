@@ -10,6 +10,7 @@ A program's core model is a record of knobs (`knob(default, annotations)`): type
 use("deeta")
 use("hikisuu")
 use("jisho")
+use("kansuu", [:constantly])
 use("kousei")
 use("kyohi", %i[enforce exit_status refusal])
 use("moji", %i[env_key pad_right])
@@ -558,9 +559,12 @@ def setting(settings, name)
   v
 end
 
-def no_env(_name)
-  nil
-end
+@doc """
+no_env: The environment that sets nothing: every name reads nil, so a settle or resolve sees only defaults and the file.
+
+    no_env("APP_PORT") #=> nil
+"""
+no_env = constantly(nil)
 
 def env_of(pairs)
   (name) -> get(pairs, name)
