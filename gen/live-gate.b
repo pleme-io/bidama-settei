@@ -9,13 +9,16 @@ The live-config gate (the live-config design, plan row 6): config read outside t
 6. bank and raise: `--record` banks every fall and drops every gone key; a new key or a raise needs `--record --receipt "<kind>: <why>"` with a kind of hadome's receipt_kinds.
 7. gate: this file's tests run as the Bluefile check `live-gate` (stage ci) in the bidama CI flow; the fleet run is `blue run gen/live-gate.b -- --fleet ~/code/github/pleme-io`.
 
-Modes: `--fleet ROOT` judges every repository directly under ROOT against every row; `--repo PATH` judges one repository against its own rows only, so a repository with no rows has every finding red. `--baseline PATH` names another ledger.
+Modes: `--fleet ROOT` judges every repository directly under ROOT against every row; `--repo PATH` judges one repository against its own rows only, so a repository with no rows has every finding red. The repository is named by its checkout: the directory's name, or for a worktree the repository it was added from; `--as NAME` names it outright. `--baseline PATH` names another ledger.
 
-    usage_text == "usage: blue run gen/live-gate.b -- (--fleet ROOT | --repo PATH) [--baseline PATH] [--record [--receipt \"<kind>: <why>\"]]" #=> true
+`--prepush` is the push's judgement, the repo-forge `.githooks/pre-push` row: a new key, a grown count and a blind place stay red, and a fall prints its bank command and passes, because the ledger is banked in its own repository, not in the one being pushed. `PLEME_LIVE_GATE_OFF=1` judges nothing and says so.
+
+    usage_text == "usage: blue run gen/live-gate.b -- (--fleet ROOT | --repo PATH [--as NAME]) [--baseline PATH] [--prepush] [--record [--receipt \"<kind>: <why>\"]]" #=> true
 """
 
 use("hadome", %i[blind failures orphans parse record recorded row shrunk])
 use("kyohi", %i[ok? refusal_of value why])
+use("moji", %i[after_first before_first includes])
 use("retsu", %i[is_empty size])
 use("settei/gate")
 use("shisutemu", [:read_or])
@@ -26,7 +29,93 @@ KIND = "live-config"
 usage_text: how the gate is run.
 """
 def usage_text()
-  "usage: blue run gen/live-gate.b -- (--fleet ROOT | --repo PATH) [--baseline PATH] [--record [--receipt \"<kind>: <why>\"]]"
+  "usage: blue run gen/live-gate.b -- (--fleet ROOT | --repo PATH [--as NAME]) [--baseline PATH] [--prepush] [--record [--receipt \"<kind>: <why>\"]]"
+end
+
+@doc """
+repo_name_of: the repository a checkout at `path` belongs to, given its `.git` file's text (nil when `.git` is a directory): a worktree's file names `<repo>/.git/worktrees/<name>`, and the repository is `<repo>`; otherwise the directory's own name.
+
+    repo_name_of("/w/fix-1", "gitdir: /src/ukai/.git/worktrees/fix-1\n") #=> "ukai"
+    repo_name_of("/src/ukai", nil) #=> "ukai"
+    repo_name_of("/src/sub", "gitdir: ../.git/modules/sub\n") #=> "sub"
+"""
+def repo_name_of(path, gitfile)
+  if gitfile != nil and includes(gitfile, "/.git/worktrees/")
+    path_basename(
+      before_first(trim(after_first(gitfile, "gitdir:")), "/.git/worktrees/")
+    )
+  else
+    path_basename(path)
+  end
+end
+
+@doc """
+repo_name: the repository a checkout belongs to, read from its `.git`.
+"""
+def repo_name(path)
+  dot = path_join(path, ".git")
+  repo_name_of(
+    path,
+    if is_file?(dot)
+      read_file(dot)
+    end
+  )
+end
+
+@doc """
+renamed: a path under one repository name moved under another.
+
+    renamed("wt/src/x.rs", "wt", "ukai") #=> "ukai/src/x.rs"
+    renamed("wt", "wt", "ukai") #=> "ukai"
+    renamed("wtx/a.rs", "wt", "ukai") #=> "wtx/a.rs"
+"""
+def renamed(path, from, to)
+  if path == from
+    to
+  elsif starts_with?(path, "#{from}/")
+    "#{to}/#{after_first(path, "/")}"
+  else
+    path
+  end
+end
+
+@doc """
+rekeyed: a measure taken under one repository name, keyed under another: a worktree's directory name to its repository's.
+
+    rekeyed([{key: "rust-env::wt/x.rs", size: 1}, {key: "walk::wt", blind: "b"}, {waiver: "wt/y.rs", reason: "r"}], "wt", "ukai") == [{key: "rust-env::ukai/x.rs", size: 1}, {key: "walk::ukai", blind: "b"}, {waiver: "ukai/y.rs", reason: "r"}] #=> true
+"""
+def rekeyed(measured, from, to)
+  map(
+    fn(m)
+      if m[:waiver] != nil
+        assoc(m, :waiver, renamed(m[:waiver], from, to))
+      else
+        assoc(
+          m,
+          :key,
+          "#{before_first(m[:key], "::")}::#{renamed(after_first(m[:key], "::"), from, to)}"
+        )
+      end
+    end,
+    measured
+  )
+end
+
+@doc """
+measure_repo: every finding, blind place and waiver of the checkout at `path`, keyed under the repository `name`; a model repository yields none.
+"""
+def measure_repo(path, name)
+  if member?(name, settei::gate::model_repos)
+    []
+  elsif is_dir?(path)
+    rekeyed(
+      settei::gate::repo(path_dirname(path), path_basename(path)),
+      path_basename(path),
+      name
+    )
+  else
+    [settei::gate::blind("root::#{path}", "absent or not a directory")]
+  end
 end
 
 @doc """
@@ -87,30 +176,106 @@ def judged(measured)
 end
 
 @doc """
-problems: why a measure fails its rows: new, grown or blind (hadome's failures), recorded and no longer measured (orphans), or fallen and not yet banked (shrunk). `scope` limits the rows to one repository, or nil for all.
+reds: the debt a measure adds to its rows: a new key, a grown count or a blind place (hadome's failures). `scope` limits the rows to one repository, or nil for all.
+
+    size(reds([row("live-config", "rust-env::a/x.rs", 2)], [{key: "rust-env::a/x.rs", size: 3}], nil)) #=> 1
+    reds([row("live-config", "rust-env::a/x.rs", 2)], [{key: "rust-env::a/x.rs", size: 1}], nil) #=> []
+"""
+def reds(rows, measured, scope)
+  map(why, failures(scoped(rows, scope), KIND, judged(measured)))
+end
+
+@doc """
+falls: the debt a measure no longer carries and the rows still record: a key no longer measured (orphans) or a count below its row (shrunk), each with the command that banks it.
+
+    falls([row("live-config", "rust-env::a/x.rs", 2)], [{key: "rust-env::a/x.rs", size: 1}], nil, "B") == ["live-config: rust-env::a/x.rs measures 1, below its recorded 2; bank the gain: B"] #=> true
+"""
+def falls(rows, measured, scope, bank)
+  mine = scoped(rows, scope)
+  counted = settei::gate::findings(measured)
+  append(
+    map(
+      fn(k)
+        "#{KIND}: #{k} is recorded at #{to_s(recorded(mine, KIND, k))} and no longer measured; bank it: #{bank}"
+      end,
+      orphans(mine, KIND, map((m) -> m[:key], counted))
+    ),
+    map(
+      fn(m)
+        "#{KIND}: #{m[:key]} measures #{to_s(m[:size])}, below its recorded #{to_s(recorded(mine, KIND, m[:key]))}; bank the gain: #{bank}"
+      end,
+      shrunk(mine, KIND, counted)
+    )
+  )
+end
+
+@doc """
+problems: why a measure fails its rows: its reds, then its falls, since a fall not yet banked lets a later rise hide under the old row.
 
     problems([row("live-config", "rust-env::a/x.rs", 2)], [{key: "rust-env::a/x.rs", size: 2}], nil, "bank") #=> []
 """
 def problems(rows, measured, scope, bank)
-  mine = scoped(rows, scope)
-  counted = settei::gate::findings(measured)
-  append(
-    map(why, failures(mine, KIND, judged(measured))),
-    append(
-      map(
-        fn(k)
-          "#{KIND}: #{k} is recorded at #{to_s(recorded(mine, KIND, k))} and no longer measured; bank it: #{bank}"
-        end,
-        orphans(mine, KIND, map((m) -> m[:key], counted))
-      ),
-      map(
-        fn(m)
-          "#{KIND}: #{m[:key]} measures #{to_s(m[:size])}, below its recorded #{to_s(recorded(mine, KIND, m[:key]))}; bank the gain: #{bank}"
-        end,
-        shrunk(mine, KIND, counted)
-      )
-    )
-  )
+  append(reds(rows, measured, scope), falls(rows, measured, scope, bank))
+end
+
+@doc """
+verdict: the lines a judged run prints and its exit status: with `prepush`, only the reds stop it and the falls are printed as notices; otherwise every problem stops it.
+
+    verdict(["r"], ["f"], true)[:status] #=> 1
+    verdict([], ["f"], true) == {status: 0, out: ["f"], err: []} #=> true
+    verdict([], ["f"], false) == {status: 1, out: [], err: ["f"]} #=> true
+    verdict([], [], false) == {status: 0, out: [], err: []} #=> true
+"""
+def verdict(red, fell, prepush)
+  stops = if prepush
+    red
+  else
+    append(red, fell)
+  end
+  if is_empty(stops)
+    {
+      status: 0,
+      out: if prepush
+        fell
+      else
+        []
+      end,
+      err: []
+    }
+  else
+    {status: 1, out: [], err: stops}
+  end
+end
+
+@doc """
+absent_text: what a run with no ledger at `path` says: a push names where the private ledger is found and the one-push way past it; any other run names the first record.
+
+    includes(absent_text(["--repo", "/r/a", "--prepush"], "/b"), "PLEME_LIVE_CONFIG_BASELINE") #=> true
+    includes(absent_text(["--fleet", "/r"], "/b"), "first-measure") #=> true
+"""
+def absent_text(args, path)
+  if member?("--prepush", args)
+    "#{KIND}: no baseline at #{path}. The ledger names every repository, so it is kept outside public repositories: point PLEME_LIVE_CONFIG_BASELINE at it, or push once with PLEME_LIVE_GATE_OFF=1"
+  else
+    "#{KIND}: no baseline at #{path}; record one: #{bank_command(args)} --receipt \"first-measure: <why>\""
+  end
+end
+
+@doc """
+switched_off: the run's answer when PLEME_LIVE_GATE_OFF turns the gate off: nil when it is unset, 0 when it is 1, 64 for any other value.
+
+    switched_off("") #=> nil
+    switched_off("1") #=> 0
+    switched_off("yes") #=> 64
+"""
+def switched_off(v)
+  if v == ""
+    nil
+  elsif v == "1"
+    0
+  else
+    64
+  end
 end
 
 @doc """
@@ -158,6 +323,30 @@ end
 run: the gate over parsed arguments, answering the exit status: 0 held or recorded, 1 red or refused, 64 a usage error.
 """
 def run(args)
+  off = switched_off(getenv("PLEME_LIVE_GATE_OFF", ""))
+  if off == 0
+    write_stderr(
+      unlines(["#{KIND}: off (PLEME_LIVE_GATE_OFF=1); nothing judged"])
+    )
+    0
+  elsif off != nil
+    write_stderr(
+      unlines(
+        [
+          "#{KIND}: PLEME_LIVE_GATE_OFF is \"#{getenv("PLEME_LIVE_GATE_OFF")}\"; the one value it takes is 1"
+        ]
+      )
+    )
+    64
+  else
+    judge(args)
+  end
+end
+
+@doc """
+judge: the gate over parsed arguments once it is on.
+"""
+def judge(args)
   fleet_root = option(args, "--fleet")
   repo_path = option(args, "--repo")
   path = option(args, "--baseline") or default_baseline
@@ -167,14 +356,10 @@ def run(args)
     64
   else
     scope = if fleet_root.nil?
-      path_basename(repo_path)
+      option(args, "--as") or repo_name(repo_path)
     end
     measured = if fleet_root.nil?
-      if is_dir?(repo_path)
-        settei::gate::repo(path_dirname(repo_path), scope)
-      else
-        [settei::gate::blind("root::#{repo_path}", "absent or not a directory")]
-      end
+      measure_repo(repo_path, scope)
     else
       settei::gate::fleet(fleet_root)
     end
@@ -195,34 +380,30 @@ def run(args)
         1
       end
     elsif not is_file?(path)
-      write_stderr(
-        unlines(
-          [
-            "#{KIND}: no baseline at #{path}; record one: #{bank_command(args)} --receipt \"first-measure: <why>\""
-          ]
-        )
-      )
+      write_stderr(unlines([absent_text(args, path)]))
       1
     else
-      bad = problems(
-        parse(read_file(path)),
-        measured,
-        scope,
-        bank_command(args)
+      rows = parse(read_file(path))
+      v = verdict(
+        reds(rows, measured, scope),
+        falls(rows, measured, scope, bank_command(args)),
+        member?("--prepush", args)
       )
-      if is_empty(bad)
+      if v[:status] == 0
         write_stdout(
           unlines(
-            [
-              "held: #{to_s(size(settei::gate::findings(measured)))} finding(s) against #{path}"
-            ]
+            append(
+              v[:out],
+              [
+                "held: #{to_s(size(settei::gate::findings(measured)))} finding(s) against #{path}"
+              ]
+            )
           )
         )
-        0
       else
-        write_stderr(unlines(bad))
-        1
+        write_stderr(unlines(v[:err]))
       end
+      v[:status]
     end
   end
 end
@@ -354,4 +535,63 @@ test "the gate end to end: an absent root is red, a first record needs a receipt
   fixture(root, [["fresh/src/main.rs", "env::var(\"FRESH_A\")"]])
   assert run(["--repo", path_join(root, "fresh"), "--baseline", base]) == 1
   assert run(["--fleet", root, "--baseline", base]) == 1
+end
+
+test "a push: a fall passes with its bank command, a grown count and an absent ledger are red, a worktree is judged as its repository"
+  dir = temp_dir("live-gate-push")
+  base = path_join(dir, "live-config.baseline")
+  root = fixture(
+    path_join(dir, "fleet"),
+    [
+      [
+        "ukai/src/main.rs",
+        join_lines(["env::var(\"UKAI_A\")", "env::var(\"UKAI_B\")"])
+      ]
+    ]
+  )
+  ukai = path_join(root, "ukai")
+  assert run(
+    [
+      "--fleet",
+      root,
+      "--baseline",
+      base,
+      "--record",
+      "--receipt",
+      "first-measure: the fixture"
+    ]
+  ) == 0
+  assert run(["--repo", ukai, "--baseline", base, "--prepush"]) == 0
+  fixture(root, [["ukai/src/main.rs", "env::var(\"UKAI_A\")"]])
+  assert run(["--repo", ukai, "--baseline", base, "--prepush"]) == 0
+  assert run(["--repo", ukai, "--baseline", base]) == 1
+  fixture(
+    root,
+    [
+      [
+        "ukai/src/main.rs",
+        join_lines(
+          [
+            "env::var(\"UKAI_A\")",
+            "env::var(\"UKAI_B\")",
+            "env::var(\"UKAI_C\")"
+          ]
+        )
+      ]
+    ]
+  )
+  assert run(["--repo", ukai, "--baseline", base, "--prepush"]) == 1
+  wt = fixture(
+    path_join(dir, "worktrees/fix"),
+    [
+      ["src/main.rs", "env::var(\"UKAI_A\")"],
+      [".git", unlines(["gitdir: #{ukai}/.git/worktrees/fix"])]
+    ]
+  )
+  assert run(["--repo", wt, "--baseline", base, "--prepush"]) == 0
+  assert run(["--repo", wt, "--as", "fix", "--baseline", base, "--prepush"]) ==
+    1
+  assert run(
+    ["--repo", ukai, "--baseline", path_join(dir, "absent"), "--prepush"]
+  ) == 1
 end

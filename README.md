@@ -36,6 +36,8 @@ blue run gen/live-gate.b -- --fleet ~/code/github/pleme-io
 blue run gen/live-gate.b -- --repo ~/code/github/pleme-io/<repo>
 ```
 
+The gate is also the flake app `live-gate` (`nix run github:pleme-io/bidama-settei#live-gate -- ...`). A push runs it with `--prepush`, from the repo-forge `.githooks/pre-push` row: a new key, a grown count, a blind place and an absent ledger are red; a fall passes and prints its bank command. The hook reads the ledger at `$PLEME_LIVE_CONFIG_BASELINE`, by default the fleet checkout's `nix/docs/live-config.baseline`. `PLEME_LIVE_GATE_OFF=1 git push` skips it once, and says so. A worktree is judged as the repository it was added from; `--as NAME` names one outright.
+
 Bank a fall: add `--record`. A new key or a raise: `--record --receipt "<kind>: <why>"`. A file that must read config outside the model carries `live-config-waiver: <reason>`.
 
 ## History

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bluefile_b3": "b3:f50fb5d8c918cdf91beeda484e629936f4a0cfd13ed183f42b1f6a35c4de2f7a",
+  "bluefile_b3": "b3:a6434a86c2f33add79a38886566cb16c77809841935e3367330428bd8a494fed",
   "manifest": {
     "schema": 1,
     "name": "bidama-settei",
@@ -30,7 +30,11 @@
         "stage": "ci"
       }
     },
-    "apps": {},
+    "apps": {
+      "live-gate": {
+        "file": "gen/live-gate.b"
+      }
+    },
     "catalog": "bidamas/CATALOG.md",
     "coverage": "gen/test-beside.b"
   },
