@@ -11,7 +11,7 @@ def entries()
 end
 
 def recorded()
-  unlines(["unbranched: settei 74", "untested: settei 5"])
+  unlines(["unbranched: settei 80", "untested: settei 5"])
 end
 
 @doc """

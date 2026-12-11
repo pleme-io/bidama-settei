@@ -1,0 +1,122 @@
+[
+  {
+    "name": "S2 sealed: a sealed kind stays agent-writable",
+    "file": "control.b",
+    "find": "sealed = if member?(c[\"kind\"], sealed_kinds)",
+    "replace": "sealed = if member?(c[\"kind\"], [])"
+  },
+  {
+    "name": "S2 capability map: an empty map still lets agents write",
+    "file": "control.b",
+    "find": "[is_empty(grants), \"capabilities\"]",
+    "replace": "[false, \"capabilities\"]"
+  },
+  {
+    "name": "S3 no live check is not a fault",
+    "file": "control.b",
+    "find": "[not any?((k) -> check_on?(k, \"live\"), checks), \"check:live\"]",
+    "replace": "[false, \"check:live\"]"
+  },
+  {
+    "name": "S5 no kill switch is not a fault",
+    "file": "control.b",
+    "find": "[not nonempty?(kill_switch), \"kill_switch\"]",
+    "replace": "[false, \"kill_switch\"]"
+  },
+  {
+    "name": "S3 a file edit skips the candidate checks",
+    "file": "control.b",
+    "find": "bad = first_failing(checks, \"candidate\", fields_of(s))",
+    "replace": "bad = first_failing([], \"candidate\", fields_of(s))"
+  },
+  {
+    "name": "S5 a secret appears in a receipt",
+    "file": "control.b",
+    "find": "\"<redacted>\"",
+    "replace": "to_s(v or \"\")"
+  },
+  {
+    "name": "S5 the config kill key is ignored",
+    "file": "control.b",
+    "find": "c.killed_all or member?(actor, c.killed) or killed_by_config?(c)",
+    "replace": "c.killed_all or member?(actor, c.killed)"
+  },
+  {
+    "name": "S4 an unreviewed entry installs",
+    "file": "control.b",
+    "find": "elsif e[\"reviewed\"] != true",
+    "replace": "elsif false"
+  },
+  {
+    "name": "S4 an entry with no harness installs",
+    "file": "control.b",
+    "find": "elsif e[\"harness\"] != true",
+    "replace": "elsif false"
+  },
+  {
+    "name": "S4 a program leaves its sandbox",
+    "file": "control.b",
+    "find": "elsif not is_empty(extra)",
+    "replace": "elsif false"
+  },
+  {
+    "name": "S4 a shadow promotes before its samples",
+    "file": "control.b",
+    "find": "elsif s[:samples] < k[\"shadow_samples\"]",
+    "replace": "elsif false"
+  },
+  {
+    "name": "S2 an agent writes with no grant",
+    "file": "control.b",
+    "find": "elsif agent and not granted?(c, a[\"actor\"], k)",
+    "replace": "elsif false"
+  },
+  {
+    "name": "S2 an agent value passes its ceiling",
+    "file": "control.b",
+    "find": "admits(ceiling_of(k[\"ceiling\"]), v) != nil",
+    "replace": "false"
+  },
+  {
+    "name": "S3 an action skips the candidate checks",
+    "file": "control.b",
+    "find": "bad = first_failing(c.checks, \"candidate\", (c.fields)(candidate))",
+    "replace": "bad = first_failing([], \"candidate\", (c.fields)(candidate))"
+  },
+  {
+    "name": "S5 a killed agent still writes",
+    "file": "control.b",
+    "find": "elsif agent and killed?(c, a[\"actor\"])",
+    "replace": "elsif false"
+  },
+  {
+    "name": "S1 an unverified signature passes",
+    "file": "control.b",
+    "find": "elsif c.verify.nil? or not (c.verify)(actor, message(a), sig)",
+    "replace": "elsif c.verify.nil?"
+  },
+  {
+    "name": "S1 a replayed nonce passes",
+    "file": "control.b",
+    "find": "elsif last != nil and a[\"nonce\"] <= last",
+    "replace": "elsif last != nil and a[\"nonce\"] < last"
+  },
+  {
+    "name": "S3 a live violation does not revert",
+    "file": "control.b",
+    "find": "check_on?(k, \"live\") and check_fails(k, (c.fields)(live.snapshot)) != nil",
+    "replace": "false"
+  },
+  {
+    "name": "S5 a revert signal undoes any change",
+    "file": "control.b",
+    "find": "k != nil and k[\"revert_signal\"] == name",
+    "replace": "k != nil"
+  },
+  {
+    "name": "S2 an agent revives itself",
+    "file": "control.b",
+    "find": "  if a[\"verb\"] == \"revive\" and not operator",
+    "replace": "  if false"
+  }
+]
