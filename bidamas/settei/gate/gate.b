@@ -354,7 +354,19 @@ def repo(root, name)
 end
 
 @doc """
-repos: the repository directories directly under a fleet root, hidden ones left out, sorted.
+worktree?: whether a directory is a git worktree of a repository checked out elsewhere: its `.git` is a file naming `<repo>/.git/worktrees/<name>`. A fleet walk judges the repository once, at its own checkout, so a worktree beside it is not a second repository.
+
+    worktree?("/nonexistent/wt") #=> false
+"""
+def worktree?(dir)
+  dot = path_join(dir, ".git")
+  is_file?(dot) and includes(read_file(dot), "/.git/worktrees/")
+rescue _e
+  false
+end
+
+@doc """
+repos: the repository directories directly under a fleet root, hidden ones and worktrees left out, sorted.
 
     repos("/nonexistent/fleet") #=> []
 """
@@ -362,7 +374,11 @@ def repos(root)
   map(
     path_basename,
     filter(
-      (p) -> is_dir?(p) and not starts_with?(path_basename(p), "."),
+      fn(p)
+        is_dir?(p) and
+          not starts_with?(path_basename(p), ".") and
+          not worktree?(p)
+      end,
       ls(root)
     )
   )
@@ -542,5 +558,28 @@ test "a file that is not text is blind, never a zero"
   got = fleet(root)
   assert map((b) -> b[:key], blinds(got)) == ["read::ukai/src/bad.rs"]
   assert findings(got) == []
+  rm_rf(root)
+end
+
+test "a fleet walk judges a repository once: a worktree folder beside it is not a second repository"
+  base = scratch("worktree")
+  root = tree(
+    base,
+    [
+      ["nix/a.b", "x = getenv(\"A\")"],
+      ["nix/.git/HEAD", "ref: refs/heads/main"],
+      ["nix.wt-chart/a.b", "x = getenv(\"A\")"],
+      [
+        "nix.wt-chart/.git",
+        unlines(["gitdir: #{base}/nix/.git/worktrees/nix.wt-chart"])
+      ],
+      ["sub/b.b", "y = getenv(\"B\")"],
+      ["sub/.git", unlines(["gitdir: ../.git/modules/sub"])]
+    ]
+  )
+  keys = map((f) -> f[:key], findings(fleet(root)))
+  assert size(keys) == 2
+  assert member?("blue-getenv::nix/a.b", keys)
+  assert member?("blue-getenv::sub/b.b", keys)
   rm_rf(root)
 end
