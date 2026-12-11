@@ -1,0 +1,98 @@
+[
+  {
+    "name": "rust-env: a host name is a finding",
+    "file": "gate.b",
+    "find": "and not any_of(line, env_exempt)",
+    "replace": ""
+  },
+  {
+    "name": "rust-env: var_os is not read",
+    "file": "gate.b",
+    "find": "%w[env::var( env::var_os(]) and not",
+    "replace": "%w[env::var(]) and not"
+  },
+  {
+    "name": "rust-restart-store: a generic load without ConfigStore counts",
+    "file": "gate.b",
+    "find": "includes(line, \">::load(&\") and includes(line, \"ConfigStore\")",
+    "replace": "includes(line, \">::load(&\")"
+  },
+  {
+    "name": "config-path rules read every file",
+    "file": "gate.b",
+    "find": "(not rule[:config] or includes(rel, \"config\"))",
+    "replace": "true"
+  },
+  {
+    "name": "a rule's zero count is kept",
+    "file": "gate.b",
+    "find": "(c) -> c[:size] > 0,",
+    "replace": "(c) -> true,"
+  },
+  {
+    "name": "tests directories are walked",
+    "file": "gate.b",
+    "find": "%w[tests target vendor node_modules]",
+    "replace": "%w[target vendor node_modules]"
+  },
+  {
+    "name": "hidden directories are walked",
+    "file": "gate.b",
+    "find": "starts_with?(name, \"result\") or\n    starts_with?(name, \".\")",
+    "replace": "starts_with?(name, \"result\")"
+  },
+  {
+    "name": "result trees are walked",
+    "file": "gate.b",
+    "find": "starts_with?(name, \"result\") or\n",
+    "replace": "false or\n"
+  },
+  {
+    "name": "*_test* files are read",
+    "file": "gate.b",
+    "find": "and\n    not includes(name, \"_test\")",
+    "replace": "and\n    true"
+  },
+  {
+    "name": "the key drops its repository",
+    "file": "gate.b",
+    "find": "\"#{rule}::#{repo}/#{rel}\"",
+    "replace": "\"#{rule}::#{rel}\""
+  },
+  {
+    "name": "a waiver is ignored",
+    "file": "gate.b",
+    "find": "reason = waiver(got[:text])",
+    "replace": "reason = nil"
+  },
+  {
+    "name": "an empty waiver reason waives",
+    "file": "gate.b",
+    "find": "if reason == \"\"\n",
+    "replace": "if false\n"
+  },
+  {
+    "name": "no depth bound",
+    "file": "gate.b",
+    "find": "if depth > depth_limit",
+    "replace": "if false"
+  },
+  {
+    "name": "an unlistable directory is no finding",
+    "file": "gate.b",
+    "find": "[{blind: \"#{dir}: #{e.message}\"}]",
+    "replace": "[]"
+  },
+  {
+    "name": "model repositories are measured",
+    "file": "gate.b",
+    "find": "if member?(name, model_repos)",
+    "replace": "if false"
+  },
+  {
+    "name": "an empty root is green",
+    "file": "gate.b",
+    "find": "if is_empty(names)",
+    "replace": "if false"
+  }
+]

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bluefile_b3": "b3:72a0db19374ba7aefde99d965d823a6c79837802c768f5ed8bdc45d8d568d053",
+  "bluefile_b3": "b3:f50fb5d8c918cdf91beeda484e629936f4a0cfd13ed183f42b1f6a35c4de2f7a",
   "manifest": {
     "schema": 1,
     "name": "bidama-settei",
@@ -19,6 +19,13 @@
         "inputs": [
           "bidamas",
           "heni"
+        ],
+        "stage": "ci"
+      },
+      "live-gate": {
+        "file": "gen/live-gate.b",
+        "inputs": [
+          "bidamas"
         ],
         "stage": "ci"
       }
