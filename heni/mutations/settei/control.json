@@ -118,5 +118,47 @@
     "file": "control.b",
     "find": "  if a[\"verb\"] == \"revive\" and not operator",
     "replace": "  if false"
+  },
+  {
+    "name": "kensa: should false keeps the op",
+    "file": "control.b",
+    "find": "\"op\" => negated_op(op),",
+    "replace": "\"op\" => op,"
+  },
+  {
+    "name": "kensa: a forbidden set is allowed",
+    "file": "control.b",
+    "find": "{pred: negated_in(chk), \"path\" => chk[\"path\"]}",
+    "replace": "dissoc(chk, :negate)"
+  },
+  {
+    "name": "kensa: another resource compiles",
+    "file": "control.b",
+    "find": "if k[\"resource\"] == \"config\"",
+    "replace": "if true"
+  },
+  {
+    "name": "kensa: >= reads as >",
+    "file": "control.b",
+    "find": "\">=\" => \"ge\",",
+    "replace": "\">=\" => \"gt\","
+  },
+  {
+    "name": "kensa: exists ignores should",
+    "file": "control.b",
+    "find": "if get(f, path) != nil == should",
+    "replace": "if get(f, path) != nil"
+  },
+  {
+    "name": "receipts: the gate is dropped",
+    "file": "control.b",
+    "find": "\"gate\" => r.gate,",
+    "replace": "\"gate\" => nil,"
+  },
+  {
+    "name": "receipts: the subject loses the factory",
+    "file": "control.b",
+    "find": "\"subject\" => \"factory.control.receipt.#{factory}\",",
+    "replace": "\"subject\" => \"factory.control.receipt\","
   }
 ]

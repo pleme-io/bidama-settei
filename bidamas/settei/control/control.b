@@ -984,6 +984,245 @@ def gaps(d)
   )
 end
 
+@doc """
+kensa_op: the check op a kensa compare operator spells, nil for one that is not compiled.
+
+    [kensa_op(">="), kensa_op("<"), kensa_op("~")] #=> ["ge", "lt", nil]
+"""
+def kensa_op(text)
+  get(
+    {
+      ">" => "gt",
+      ">=" => "ge",
+      "<" => "lt",
+      "<=" => "le",
+      "==" => "eq",
+      "!=" => "ne"
+    },
+    text
+  )
+end
+
+@doc """
+negated_op: the op that holds exactly when the given one does not, for a kensa assertion with should false.
+
+    negated_op("ge") #=> "lt"
+"""
+def negated_op(op)
+  get(
+    {
+      "gt" => "le",
+      "ge" => "lt",
+      "lt" => "ge",
+      "le" => "gt",
+      "eq" => "ne",
+      "ne" => "eq"
+    },
+    op
+  )
+end
+
+def scalar_text(v)
+  if string?(v)
+    v
+  else
+    to_s(v)
+  end
+end
+
+def compiled_assertion(a)
+  kind = a["type"]
+  path = a["property"]
+  should = a["should"] != false
+  op = if kind == "eq"
+    "eq"
+  elsif kind == "compare"
+    kensa_op(a["op"])
+  end
+  want = if kind == "compare"
+    scalar_text(a["value"])
+  else
+    scalar_text(a["expected"])
+  end
+  if path.nil?
+    ["refused", "an assertion on live config names a property"]
+  elsif kind == "be_in"
+    allowed = map(scalar_text, a["values"] or [])
+    [
+      "check",
+      {
+        "path" => path,
+        "op" => "in",
+        "value" => join(allowed, "|"),
+        negate: not should
+      }
+    ]
+  elsif kind == "exists"
+    [
+      "check",
+      {
+        pred: fn(f)
+          if get(f, path) != nil == should
+            nil
+          elsif should
+            "#{path} is absent"
+          else
+            "#{path} is present"
+          end
+        end,
+        "path" => path
+      }
+    ]
+  elsif op.nil?
+    [
+      "refused",
+      "assertion #{to_s(kind)} #{to_s(a["op"] or "")} is not compiled to a live check"
+    ]
+  elsif should
+    ["check", {"path" => path, "op" => op, "value" => want}]
+  else
+    ["check", {"path" => path, "op" => negated_op(op), "value" => want}]
+  end
+end
+
+def negated_in(chk)
+  path = chk["path"]
+  allowed = split(chk["value"], "|")
+  fn(f)
+    v = get(f, path)
+    if v != nil and member?(v, allowed)
+      "#{path} is #{v}, which a kensa control forbids"
+    end
+  end
+end
+
+@doc """
+kensa_checks: kensa controls whose checks read the `config` resource, compiled to the frame's in-memory checks: each assertion becomes one check named by the control id (and its ordinal when there are several), run on the candidate and the live state unless on names one, carrying the control's NIST tags. eq, be_in, compare and exists compile; a check on another resource or another assertion type is refused alone, so the rest still guard. Answers {checks:, refused:}.
+
+    size(kensa_checks([{"id" => "c1", "checks" => [{"resource" => "config", "assertions" => [{"type" => "eq", "property" => "mode", "expected" => "on"}]}]}])[:checks]) #=> 1
+"""
+def kensa_checks(controls, on?)
+  where = on or %w[candidate live]
+  reduce(
+    fn(acc, c)
+      id = c["id"]
+      nist = (c["tags"] or {})["nist"] or []
+      asserts = flat_map(
+        c["checks"] or [],
+        fn(k)
+          if k["resource"] == "config"
+            map((a) -> ["ok", a], k["assertions"] or [])
+          else
+            [["resource", k["resource"]]]
+          end
+        end
+      )
+      many = size(asserts) > 1
+      reduce(
+        fn(inner, pair)
+          i = pair[0]
+          item = pair[1]
+          name = if many
+            "#{id}##{to_s(i)}"
+          else
+            id
+          end
+          if item[0] == "resource"
+            assoc(
+              inner,
+              :refused,
+              append(
+                inner[:refused],
+                [
+                  {
+                    entry: name,
+                    why: "resource #{to_s(item[1])} is not live config"
+                  }
+                ]
+              )
+            )
+          else
+            got = compiled_assertion(item[1])
+            if got[0] == "refused"
+              assoc(
+                inner,
+                :refused,
+                append(inner[:refused], [{entry: name, why: got[1]}])
+              )
+            else
+              chk = got[1]
+              base = if chk[:negate] == true
+                {pred: negated_in(chk), "path" => chk["path"]}
+              else
+                dissoc(chk, :negate)
+              end
+              assoc(
+                inner,
+                :checks,
+                append(
+                  inner[:checks],
+                  [{**base, "name" => name, "on" => where, "nist" => nist}]
+                )
+              )
+            end
+          end
+        end,
+        acc,
+        enumerate(asserts)
+      )
+    end,
+    {checks: [], refused: []},
+    controls
+  )
+end
+
+@doc """
+receipt_event: a receipt as the message a factory publishes on its FACTORY stream: the subject factory.control.receipt.<factory> and a JSON payload with every receipt field and the factory's name.
+
+    receipt_event("integrations", receipt(1, 0, "operator:o", "set", "tick", "30", "committed", nil, "", false))["subject"] #=> "factory.control.receipt.integrations"
+"""
+def receipt_event(factory, r)
+  {
+    "subject" => "factory.control.receipt.#{factory}",
+    "payload" => json_stringify(
+      {
+        "factory" => factory,
+        "seq" => r.seq,
+        "generation" => r.generation,
+        "actor" => r.actor,
+        "verb" => r.verb,
+        "control" => r.control,
+        "value" => r.value,
+        "kind" => r.kind,
+        "gate" => r.gate,
+        "reason" => r.reason,
+        "page" => r.page
+      }
+    )
+  }
+end
+
+@doc """
+control_subject: the subject a factory's control actions arrive on.
+
+    control_subject("integrations") #=> "factory.control.action.integrations"
+"""
+def control_subject(factory)
+  "factory.control.action.#{factory}"
+end
+
+@doc """
+action_of: a control message's payload as an action map, or nil for a payload that is not a JSON object.
+
+    action_of("{\"actor\":\"operator:o\"}")["actor"] #=> "operator:o"
+"""
+def action_of(payload)
+  doc = json_read(payload) rescue nil
+  if map?(doc)
+    doc
+  end
+end
+
 VECTORS_SHA256 = "545e72a91d0f8615705305a8cf2ce5b36491dca86998e722fa868cc467bba793"
 
 def vectors_text()
@@ -1389,4 +1628,186 @@ test "an unchanged write, a write a reducer or the validator refuses, scoped kil
     "n"
   )
   assert back[:receipt].kind == "refused" and back[:receipt].page
+end
+
+test "kensa controls on live config compile to checks that refuse a breaking candidate, and a control the frame cannot judge is refused alone"
+  profile = [
+    {
+      "id" => "fac-cm-001",
+      "tags" => {"nist" => ["CM-6"]},
+      "checks" => [
+        {
+          "resource" => "config",
+          "assertions" => [
+            {
+              "type" => "compare",
+              "property" => "tick",
+              "op" => ">=",
+              "value" => 5
+            },
+            {
+              "type" => "compare",
+              "property" => "tick",
+              "op" => ">",
+              "value" => 600,
+              "should" => false
+            },
+            {
+              "type" => "be_in",
+              "property" => "mode",
+              "values" => %w[shadow live]
+            },
+            {
+              "type" => "be_in",
+              "property" => "mode",
+              "values" => ["off"],
+              "should" => false
+            },
+            {"type" => "eq", "property" => "zone", "expected" => "a"},
+            {
+              "type" => "eq",
+              "property" => "zone",
+              "expected" => "b",
+              "should" => false
+            },
+            {"type" => "exists", "property" => "zone"},
+            {"type" => "exists", "property" => "debug", "should" => false},
+            {"type" => "match", "property" => "zone", "expected" => "a.*"},
+            {
+              "type" => "compare",
+              "property" => "tick",
+              "op" => "~",
+              "value" => 1
+            },
+            {"type" => "eq", "expected" => "x"}
+          ]
+        },
+        {"resource" => "service", "assertions" => []}
+      ]
+    }
+  ]
+  k = kensa_checks(profile)
+  assert size(k[:checks]) == 8
+  assert map((c) -> c["nist"], k[:checks])[0] == ["CM-6"]
+  assert map((r) -> r[:entry], k[:refused]) ==
+    ["fac-cm-001#8", "fac-cm-001#9", "fac-cm-001#10", "fac-cm-001#11"]
+  good = {"tick" => "30", "mode" => "live", "zone" => "a"}
+  assert first_failing(k[:checks], "candidate", good).nil?
+  assert starts_with?(
+    first_failing(k[:checks], "candidate", assoc(good, "tick", "2")),
+    "fac-cm-001#0"
+  )
+  assert starts_with?(
+    first_failing(k[:checks], "live", assoc(good, "tick", "900")),
+    "fac-cm-001#1"
+  )
+  assert starts_with?(
+    first_failing(k[:checks], "candidate", assoc(good, "mode", "off")),
+    "fac-cm-001#2"
+  )
+  assert starts_with?(
+    first_failing(k[:checks], "candidate", assoc(good, "zone", "b")),
+    "fac-cm-001#4"
+  )
+  assert starts_with?(
+    first_failing(k[:checks], "candidate", dissoc(good, "zone")),
+    "fac-cm-001#4"
+  )
+  assert starts_with?(
+    first_failing(k[:checks], "candidate", assoc(good, "debug", "1")),
+    "fac-cm-001#7"
+  )
+  only = kensa_checks(
+    [
+      {
+        "id" => "x",
+        "checks" => [
+          {
+            "resource" => "config",
+            "assertions" => [
+              {
+                "type" => "be_in",
+                "property" => "m",
+                "values" => ["off"],
+                "should" => false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    ["live"]
+  )
+  assert only[:checks][0]["name"] == "x" and only[:checks][0]["on"] == ["live"]
+  assert check_fails(only[:checks][0], {"m" => "off"}) ==
+    "m is off, which a kensa control forbids"
+  assert check_fails(only[:checks][0], {"m" => "on"}).nil?
+  built = get(
+    build(
+      [],
+      {"tick" => "30", "mode" => "live", "zone" => "a"},
+      {
+        "controls" => [{"name" => "tick", "tier" => "value", "kind" => "rate"}],
+        "checks" => k[:checks]
+      },
+      {verify: (_a, _m, sig) -> sig == "ok"}
+    ),
+    :controller
+  )
+  low = act(built, op("set", "tick", "2", 1))
+  assert low[:receipt].gate == "kensa" and
+    starts_with?(low[:receipt].reason, "fac-cm-001#0")
+end
+
+test "every compiled assertion kind reads its own branch"
+  present = compiled_assertion({"type" => "exists", "property" => "z"})[1]
+  absent = nth(
+    1,
+    compiled_assertion(
+      {"type" => "exists", "property" => "z", "should" => false}
+    )
+  )
+  assert check_fails(present, {"z" => "1"}).nil?
+  assert check_fails(present, {}) == "z is absent"
+  assert check_fails(absent, {}).nil?
+  assert check_fails(absent, {"z" => "1"}) == "z is present"
+  assert get(
+    compiled_assertion({"type" => "eq", "property" => "z", "expected" => 3})[1],
+    "value"
+  ) == "3"
+  assert get(
+    nth(
+      1,
+      compiled_assertion(
+        {"type" => "compare", "property" => "z", "op" => "<=", "value" => 2}
+      )
+    ),
+    "op"
+  ) == "le"
+  assert nth(
+    0,
+    compiled_assertion({"type" => "cmp", "property" => "z", "expected" => "a"})
+  ) == "refused"
+end
+
+test "a receipt becomes one FACTORY stream message, and a control message becomes an action"
+  r = receipt(
+    3,
+    7,
+    "operator:o",
+    "set",
+    "tick",
+    "30",
+    "refused",
+    "kensa",
+    "low",
+    true
+  )
+  e = receipt_event("integrations", r)
+  doc = json_read(e["payload"])
+  assert e["subject"] == "factory.control.receipt.integrations"
+  assert doc["seq"] == 3 and doc["gate"] == "kensa" and doc["page"] == true
+  assert doc["factory"] == "integrations"
+  assert action_of("not json").nil? and action_of("[1]").nil?
+  assert control_subject("x") == "factory.control.action.x"
 end
