@@ -1,0 +1,98 @@
+[
+  {
+    "name": "L1 order: a tie goes to the last name",
+    "file": "live.b",
+    "find": "pick = first(sort_keyed((r) -> r[:name], ready))",
+    "replace": "pick = retsu::last(sort_keyed((r) -> r[:name], ready))"
+  },
+  {
+    "name": "L1 order: a cycle is not refused",
+    "file": "live.b",
+    "find": "  if not is_empty(placed[:left])\n    stuck",
+    "replace": "  if false\n    stuck"
+  },
+  {
+    "name": "L2 minimal: every reducer reads every field",
+    "file": "live.b",
+    "find": "  is_empty(r[:reads]) or\n",
+    "replace": "  true or\n"
+  },
+  {
+    "name": "L3 all-or-nothing: a refusing reducer still commits",
+    "file": "live.b",
+    "find": "    if steps[:failed] != nil\n",
+    "replace": "    if false\n"
+  },
+  {
+    "name": "L3 all-or-nothing: a raise escapes prepare",
+    "file": "live.b",
+    "find": "  refused(refusal(:panicked, \"panicked: #{e.message}\"))",
+    "replace": "  raise(e)"
+  },
+  {
+    "name": "L3 all-or-nothing: a step past its budget runs on",
+    "file": "live.b",
+    "find": "    timeout(budget_ms, () -> r[:step](i))",
+    "replace": "    r[:step](i)"
+  },
+  {
+    "name": "L5 re-entrancy: a submit inside a step is not refused",
+    "file": "live.b",
+    "find": "  if cell_get(busy)\n",
+    "replace": "  if false\n"
+  },
+  {
+    "name": "L6 effects: machine effects sort by text alone",
+    "file": "live.b",
+    "find": "\"#{to_s(effect_rank(e))}:#{effect_text(e)}\"",
+    "replace": "effect_text(e)"
+  },
+  {
+    "name": "L6 effects: an effect already run is run again",
+    "file": "live.b",
+    "find": "      if get(b.done, k) != nil or any?((p) -> key_text(p) == k, b.pending)",
+    "replace": "      if any?((p) -> key_text(p) == k, b.pending)"
+  },
+  {
+    "name": "L6 effects: the breaker never trips",
+    "file": "live.b",
+    "find": "tripped = n >= b.threshold",
+    "replace": "tripped = false"
+  },
+  {
+    "name": "L8 dry run commits",
+    "file": "live.b",
+    "find": "    elsif dry\n",
+    "replace": "    elsif false\n"
+  },
+  {
+    "name": "L10 live off still runs the reducers",
+    "file": "live.b",
+    "find": "    if m.options[:enabled]\n",
+    "replace": "    if true\n"
+  },
+  {
+    "name": "secrets: a secret field is logged in the clear",
+    "file": "live.b",
+    "find": "  if v != nil and secret?(schema, path)",
+    "replace": "  if false and secret?(schema, path)"
+  },
+  {
+    "name": "flap: the rate limit allows one more",
+    "file": "live.b",
+    "find": "size(recent(m.applies, at, limit[1])) >= limit[0]",
+    "replace": "size(recent(m.applies, at, limit[1])) >= limit[0] + 1"
+  },
+  {
+    "name": "flap: a banded field creeps",
+    "file": "live.b",
+    "find": "        assoc(acc, :applied, assoc(acc[:applied], p, a))",
+    "replace": "        acc"
+  },
+  {
+    "name": "refusal: a refusal consumes a generation number",
+    "file": "live.b",
+    "find": "  o = refused_at(next, stage, subscriber, reason)\n  {machine: logged(m, keep, entry(next,",
+    "replace": "  o = refused_at(next, stage, subscriber, reason)\n  {machine: logged(machine(**m, current: view(next, m.current.snapshot, m.current.states, cause)), keep, entry(next,"
+  }
+]

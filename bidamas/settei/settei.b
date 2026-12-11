@@ -1,7 +1,7 @@
 @moduledoc """
 settei (設定) — configuration, blue's shikumi: a program's core model of knobs grouped by concern, settled from the defaults, then ~/.config/<app>/<app>.yaml (or <APP>_CONFIG), then <APP>_<GROUP>__<KEY> in the environment, then flags, each value read by its knob's type and a bad one refused for its key alone. The settled record is read by dotted path; a misspelt path raises and names the fields that exist. read(app, defaults) is the record form: a plain record of defaults, each value typed by its default, every fault refused at once.
 
-A program's core model is a record of knobs (`knob(default, annotations)`): type, default, bounds, doc, unit, secret, since, deprecated and the layers that may set it. From that one model settei renders the layering (`settle`: defaults, then file, then environment, then flags, each bad value refused for its key alone, under the audit or enforce posture a door names), the command line (`cli_spec`, `line`, `command`: flags, help, completion, `--explain KEY`), the settings table (`table`) and the check that code reads no knob the model lacks (`unmodelled`). Each name the model renders names one setting, and each knob type has one reader of text (`scalar`). Design: docs/CORE-MODEL.md.
+A program's core model is a record of knobs (`knob(default, annotations)`): type, default, bounds, doc, unit, secret, since, deprecated and the layers that may set it. From that one model settei renders the layering (`settle`: defaults, then file, then environment, then flags, each bad value refused for its key alone, under the audit or enforce posture a door names), the command line (`cli_spec`, `line`, `command`: flags, help, completion, `--explain KEY`), the settings table (`table`) and the check that code reads no knob the model lacks (`unmodelled`). Each name the model renders names one setting, and each knob type has one reader of text (`scalar`). A running program keeps its settings live with `start` and one `tick` per turn of its loop: each tick settles again through `reload` and runs a moved config through the `settei::live` reducer machine as one transaction; `live.enabled: false` or `<APP>_LIVE=off` leaves exactly today's settle. Design: docs/CORE-MODEL.md.
 
     resolve("app", {"guard" => {"branch" => "main"}}, nil, env_of({"APP_GUARD__BRANCH" => "next"})).guard.branch #=> "next"
     settle("app", {port: knob(80, {min: 1})}, nil, env_of({"APP_PORT" => "8080"}))[:config] #=> {port: 8080}
@@ -4198,4 +4198,324 @@ test "reload takes the flags given, and form_run starts at the line it is told"
   f = form("a", m, settle("a", m, nil, no_env))
   lines = %w[p=9 p=2 apply]
   assert form_run(f, (i) -> lines[i], (_t) -> nil, 1) == {p: 2}
+end
+
+record running(app, model, read, settled, switch, machine)
+
+@doc """
+reload_rules: the rules a settei core model implies: a secret knob is secret, an immutable knob reloads only with the process; extra rules follow and win a tie.
+
+    reload_rules({port: knob(80, {immutable: true})}, [])[0][:class] #=> :process
+"""
+def reload_rules(model, extra?)
+  implied = flat_map(
+    knobs(model),
+    fn(r)
+      k = r[:knob]
+      if k[:secret] or k[:immutable]
+        [
+          settei::live::rule(
+            dotted_key(r[:path]),
+            if k[:immutable]
+              :process
+            else
+              :hot
+            end,
+            {secret: k[:secret]}
+          )
+        ]
+      else
+        []
+      end
+    end
+  )
+  append(implied, extra or [])
+end
+
+@doc """
+flat_fields: a settled record of a core model as flat fields, each knob's dotted key to its value, unset knobs left out.
+
+    flat_fields({net: {port: knob(80)}}, {net: {port: 81}}) #=> {"net.port" => 81}
+"""
+def flat_fields(model, config)
+  reduce(
+    fn(acc, r)
+      v = doc_at(config, r[:path])
+      if v.nil?
+        acc
+      else
+        assoc(acc, dotted_key(r[:path]), v)
+      end
+    end,
+    {},
+    knobs(model)
+  )
+end
+
+@doc """
+host_read: where an app's config comes from on this host: its discovered config file and the environment.
+"""
+def host_read(app)
+  fn()
+    path = discovered_path(app)
+    doc = if path.nil?
+      nil
+    else
+      file_doc(path, file_format(app, nil))
+    end
+    {doc:, lookup: (name) -> getenv(name)}
+  end
+end
+
+@doc """
+switch_model: the model of the live switch: live.enabled, true by default, set at start only.
+
+    defaults_of(switch_model) #=> {live: {enabled: true}}
+"""
+def switch_model()
+  {
+    live: {
+      enabled: knob(
+        true,
+        {
+          immutable: true,
+          doc: "whether config changes run through the reducers while the program runs"
+        }
+      )
+    }
+  }
+end
+
+@doc """
+split_doc: a config file split into the part the program's model reads and the live switch's part, so the program's settle sees what it saw before the switch existed.
+
+    split_doc({"live" => {"enabled" => false}, "p" => 1}) #=> {app: {"p" => 1}, switch: {"live" => {"enabled" => false}}}
+"""
+def split_doc(doc)
+  if doc.nil? or not map?(doc) or doc_at(doc, [:live]).nil?
+    {app: doc, switch: nil}
+  else
+    {app: drop_at(doc, [:live]), switch: {"live" => doc_at(doc, [:live])}}
+  end
+end
+
+@doc """
+live_on?: whether live is on for an app: not when `<APP>_LIVE` is off, nor when the switch's live.enabled settles false.
+
+    live_on?("app", {live: {enabled: true}}, env_of({"APP_LIVE" => "off"})) #=> false
+"""
+def live_on?(app, switch, lookup)
+  lookup("#{env_prefix(app)}LIVE") != "off" and
+    doc_at(switch, %i[live enabled]) != false
+end
+
+@doc """
+start: a blue program's live config: the app's model settled once, exactly as settle settles it, and a machine over the settled record. opts: reducers, schema (rules beyond those the model implies), budget_ms, max_applies, validate, and read, a function answering {doc:, lookup:} (the config file and environment by default).
+
+    running_config(start("app", {p: knob(1)}, {read: () -> {doc: nil, lookup: no_env}})) #=> {p: 1}
+"""
+def start(app, model, opts?)
+  o = opts or {}
+  read = o[:read] or host_read(app)
+  src = read()
+  docs = split_doc(src[:doc])
+  s = settle(app, model, docs[:app], src[:lookup], {})
+  sw = settle(app, switch_model, docs[:switch], src[:lookup], {})
+  m = settei::live::register(
+    reload_rules(model, o[:schema]),
+    o[:reducers] or [],
+    s[:config],
+    {
+      **o,
+      enabled: live_on?(app, sw[:config], src[:lookup]),
+      fields: (c) -> flat_fields(model, c)
+    }
+  )
+  running(app, model, read, s, sw, m)
+end
+
+@doc """
+running_settled: the settled record the program reads now, as settle and reload answer it.
+"""
+def running_settled(r)
+  r.settled
+end
+
+@doc """
+running_config: the config the program reads now.
+"""
+def running_config(r)
+  r.settled[:config]
+end
+
+@doc """
+running_machine: the machine a live config runs.
+"""
+def running_machine(r)
+  r.machine
+end
+
+@doc """
+running_switch: the live switch as last settled: a change to it after start is refused alone, as an immutable knob's is.
+"""
+def running_switch(r)
+  r.switch
+end
+
+@doc """
+tick: one turn of a blue program's loop: settle the app's config again (reload: an immutable knob keeps its value and its change is refused alone) and, when it moved, run the transaction. {running:, outcome:, changes:}: changes are reload's audit lines; a refused transaction keeps the last good config.
+"""
+def tick(r, at?)
+  src = (r.read)()
+  docs = split_doc(src[:doc])
+  after = reload(r.app, r.model, r.settled, docs[:app], src[:lookup], {})
+  sw = reload(r.app, switch_model, r.switch, docs[:switch], src[:lookup], {})
+  if after[:changes] == []
+    {
+      running: running(**r, switch: sw),
+      outcome: settei::live::unchanged(
+        settei::live::live_generation(r.machine)
+      ),
+      changes: []
+    }
+  else
+    t = settei::live::submit(
+      r.machine,
+      after[:config],
+      {
+        cause: "tick",
+        at: if at.nil?
+          node_time
+        else
+          at
+        end
+      }
+    )
+    kept = if settei::live::outcome_kind(t[:outcome]) == "committed"
+      after
+    else
+      r.settled
+    end
+    {
+      running: running(**r, settled: kept, switch: sw, machine: t[:machine]),
+      outcome: t[:outcome],
+      changes: after[:changes]
+    }
+  end
+end
+
+def source_of(doc, pairs)
+  () -> {doc:, lookup: env_of(pairs)}
+end
+
+def live_case(pairs)
+  {
+    doc: json_read("{\"net\":{\"mode\":\"safe\"},\"retries\":5,\"prot\":1}"),
+    pairs:
+  }
+end
+
+test "with live off and no reducers, start and tick answer exactly what settle and reload answer", {
+  kind: :contract
+}
+  checked = map(
+    fn(pairs)
+      c = live_case(pairs)
+      before = settle("app", model_fixture, c[:doc], env_of(pairs), {})
+      r = start("app", model_fixture, {read: source_of(c[:doc], pairs)})
+      assert running_settled(r) == before
+      assert running_config(r) == before[:config]
+      moved = assoc(pairs, "APP_NET__PORT", "9000")
+      t = tick(assoc(r, :read, source_of(c[:doc], moved)), 0)
+      want = reload("app", model_fixture, before, c[:doc], env_of(moved), {})
+      assert running_config(t[:running]) == want[:config]
+      assert t[:changes] == want[:changes]
+      assert settei::live::outcome_kind(t[:outcome]) == "committed"
+      assert settei::live::states_of(running_machine(t[:running])) == {}
+      assert settei::live::plan_of(t[:outcome]).ran == []
+      true
+    end,
+    [{"APP_LIVE" => "off"}, {"APP_LIVE__ENABLED" => "false"}, {}]
+  )
+  assert checked == [true, true, true]
+end
+
+test "a tick runs the reducers over the settled record when the config moved, and a refused generation keeps the last good config", {
+  kind: :integration
+}
+  seen = settei::live::reducer(
+    "port",
+    fn(i)
+      p = doc_at(i.snapshot, %i[net port])
+      if p == 9999
+        kyohi::refused(refusal(:fail, "fail: port 9999 is reserved"))
+      else
+        settei::live::stepped(p, [settei::live::intent("listen", to_s(p))])
+      end
+    end,
+    {reads: ["net.port"]}
+  )
+  r = start(
+    "app",
+    model_fixture,
+    {
+      reducers: [seen],
+      schema: [
+        settei::live::rule("net.port", :rebind, {component: "listener"})
+      ],
+      read: source_of(nil, {})
+    }
+  )
+  assert settei::live::states_of(running_machine(r)) == {"port" => 8080}
+  same = tick(r, 0)
+  assert settei::live::outcome_kind(same[:outcome]) == "unchanged"
+  t = tick(assoc(r, :read, source_of(nil, {"APP_NET__PORT" => "9000"})), 0)
+  assert t[:changes] ==
+    [{key: "net.port", from: "8080", to: "9000", source: :env}]
+  assert map(
+    settei::live::keyed_text,
+    settei::live::plan_of(t[:outcome]).effects
+  ) == %w[1/machine/0:rebind:listener 1/port/0:intent:listen:9000]
+  assert running_config(t[:running])[:net][:port] == 9000
+  bad = tick(
+    assoc(t[:running], :read, source_of(nil, {"APP_NET__PORT" => "9999"})),
+    0
+  )
+  assert settei::live::outcome_kind(bad[:outcome]) == "refused"
+  assert bad[:outcome].subscriber == "port"
+  assert running_config(bad[:running])[:net][:port] == 9000
+  assert settei::live::live_generation(running_machine(bad[:running])) == 1
+  quiet = tick(assoc(r, :read, source_of(nil, {"APP_DRY_RUN" => "true"})), 0)
+  assert settei::live::plan_of(quiet[:outcome]).ran == []
+end
+
+test "the live switch is set at start only: flipping it later is refused alone, and a secret and an immutable knob shape the rules"
+  r = start("app", model_fixture, {read: source_of(nil, {})})
+  t = tick(
+    assoc(
+      r,
+      :read,
+      source_of(nil, {"APP_LIVE__ENABLED" => "false", "APP_NET__PORT" => "81"})
+    ),
+    0
+  )
+  assert running_machine(t[:running]).options[:enabled] == true
+  assert kinds_of(running_switch(t[:running])[:refusals]) == [:immutable]
+  assert running_config(t[:running])[:net][:port] == 81
+  rules = reload_rules(
+    {a: knob(1, {immutable: true}), t: knob(nil, {type: :text, secret: true})}
+  )
+  assert map((x) -> [x[:prefix], x[:class], x[:secret]], rules) ==
+    [["a", :process, false], ["t", :hot, true]]
+  assert live_on?("app", {}, no_env)
+  here = host_read("settei-test-live-none")()
+  assert procedure?(here[:lookup])
+  assert flat_fields(model_fixture, defaults_of(model_fixture)) ==
+    {
+      "dry_run" => false,
+      "min_age_hours" => 6,
+      "net.mode" => "fast",
+      "net.port" => 8080,
+      "retries" => 3
+    }
 end

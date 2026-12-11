@@ -100,5 +100,29 @@
     "file": "settei.b",
     "find": "        elsif row[:error] != nil\n          \"#{key}: #{row[:error]}\"",
     "replace": "        elsif false\n          \"#{key}: #{row[:error]}\""
+  },
+  {
+    "name": "L10 the live switch is not read",
+    "file": "settei.b",
+    "find": "      enabled: live_on?(app, sw[:config], src[:lookup]),",
+    "replace": "      enabled: true,"
+  },
+  {
+    "name": "L10 <APP>_LIVE=off is not read",
+    "file": "settei.b",
+    "find": "  lookup(\"#{env_prefix(app)}LIVE\") != \"off\" and",
+    "replace": "  true and"
+  },
+  {
+    "name": "a refused tick adopts the config it refused",
+    "file": "settei.b",
+    "find": "    kept = if settei::live::outcome_kind(t[:outcome]) == \"committed\"",
+    "replace": "    kept = if true"
+  },
+  {
+    "name": "the program's settle sees the switch's part of the file",
+    "file": "settei.b",
+    "find": "{app: drop_at(doc, [:live]), switch:",
+    "replace": "{app: doc, switch:"
   }
 ]
