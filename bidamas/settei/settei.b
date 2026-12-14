@@ -948,7 +948,7 @@ fault: one refusal of settle, a kyohi refusal scoped to the key and the layer th
     fault("port", :env, refusal(:wrong_type, "x"))[:kind] #=> :wrong_type
 """
 def fault(key, layer, refused)
-  {key:, layer:, kind: kyohi::kind(refused), why: kyohi::why(refused)}
+  {key:, layer:, kind: first(refused), why: second(refused)}
 end
 
 @doc """
