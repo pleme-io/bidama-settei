@@ -406,7 +406,7 @@ findings: the counted findings of a measure, its blind places and waivers left o
     findings([{key: "a", size: 1}, blind("b", "x"), {waiver: "r/f", reason: "y"}]) #=> [{key: "a", size: 1}]
 """
 def findings(measured)
-  filter((m) -> m[:size] != nil, measured)
+  measured_with(measured, :size)
 end
 
 @doc """
@@ -415,7 +415,7 @@ blinds: the blind places of a measure.
     blinds([{key: "a", size: 1}, blind("b", "x")]) #=> [blind("b", "x")]
 """
 def blinds(measured)
-  filter((m) -> m[:blind] != nil, measured)
+  measured_with(measured, :blind)
 end
 
 @doc """
@@ -424,7 +424,16 @@ waivers: the waivers of a measure.
     waivers([{key: "a", size: 1}, {waiver: "r/f", reason: "y"}]) #=> [{waiver: "r/f", reason: "y"}]
 """
 def waivers(measured)
-  filter((m) -> m[:waiver] != nil, measured)
+  measured_with(measured, :waiver)
+end
+
+@doc """
+measured_with: the measures carrying a value for a field - the one shape
+behind findings, blinds and waivers (the duplicate-shape ratchet moved
+this group to one word).
+"""
+def measured_with(measured, key)
+  filter((m) -> get(m, key) != nil, measured)
 end
 
 @doc """
