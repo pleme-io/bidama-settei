@@ -17,7 +17,7 @@ Modes: `--fleet ROOT` judges every repository directly under ROOT against every 
 """
 
 use("hadome", %i[blind failures orphans parse record recorded row shrunk])
-use("kyohi", %i[ok? refusal_of value why])
+use("kyohi", %i[ok? refusal_of value])
 use("moji", %i[after_first before_first includes])
 use("retsu", %i[is_empty size])
 use("settei/gate")
@@ -182,7 +182,7 @@ reds: the debt a measure adds to its rows: a new key, a grown count or a blind p
     reds([row("live-config", "rust-env::a/x.rs", 2)], [{key: "rust-env::a/x.rs", size: 1}], nil) #=> []
 """
 def reds(rows, measured, scope)
-  map(why, failures(scoped(rows, scope), KIND, judged(measured)))
+  map(second, failures(scoped(rows, scope), KIND, judged(measured)))
 end
 
 @doc """
@@ -376,7 +376,7 @@ def judge(args)
         )
         0
       else
-        write_stderr(unlines([why(refusal_of(written))]))
+        write_stderr(unlines([second(refusal_of(written))]))
         1
       end
     elsif not is_file?(path)
