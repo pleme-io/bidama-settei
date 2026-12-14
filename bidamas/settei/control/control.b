@@ -12,6 +12,11 @@ use("moji", [:trim])
 use("retsu", %i[enumerate flat_map is_empty size])
 use("settei/live")
 
+@doc """
+receipt is one line of the frame's log: its sequence, the live generation after it, the actor, verb, control and shown value, what happened (committed, unchanged, shadowed, refused, reverted, killed, revived), the gate a refusal stopped at, the reason and whether it pages.
+
+    receipt(1, 0, "operator:o", "set", "n", "2", "committed", nil, "", false).kind #=> "committed"
+"""
 record receipt(
   seq,
   generation,
@@ -25,6 +30,11 @@ record receipt(
   page
 )
 
+@doc """
+controller is the frame's whole state around one settei::live machine: the admitted controls, grants and checks, the kill switch key, the surface fault that keeps agent writes off, the program catalog, the verify, apply and fields functions, the kills, each actor's last nonce, the rules in shadow, the last attested-good view, the agent changes since it, and the receipts.
+
+    tiny({}).receipts #=> []
+"""
 record controller(
   machine,
   controls,
@@ -88,6 +98,11 @@ def gates()
   ]
 end
 
+@doc """
+nonempty? is whether a value has text once trimmed; nil and blank text are empty.
+
+    [nonempty?(" x "), nonempty?("  "), nonempty?(nil)] #=> [true, false, false]
+"""
 def nonempty?(s)
   s != nil and trim(to_s(s)) != ""
 end
@@ -173,12 +188,19 @@ def holds?(fields, path, op, want)
   end
 end
 
+@doc """
+check_on? is whether a check runs at a stage (candidate or live), from its on list; a check with no list runs nowhere.
+
+    [check_on?({"on" => ["live"]}, "live"), check_on?({}, "live")] #=> [true, false]
+"""
 def check_on?(k, where)
   member?(where, k["on"] or [])
 end
 
 @doc """
 check_fails: nil when a check holds on the fields, else its reason; a check carries a :pred function or a path, op and value.
+
+    check_fails({"path" => "n", "op" => "ge", "value" => "2"}, {"n" => "1"}) #=> "n ge 2 does not hold (got 1)"
 """
 def check_fails(k, fields)
   if k[:pred] != nil
@@ -190,6 +212,11 @@ def check_fails(k, fields)
   end
 end
 
+@doc """
+first_failing is the reason of the first check at a stage that fails on the fields, prefixed with the check's name, or nil when every one holds.
+
+    first_failing([{"name" => "c", "on" => ["live"], "path" => "n", "op" => "ge", "value" => "2"}], "live", {"n" => "1"}) #=> "c: n ge 2 does not hold (got 1)"
+"""
 def first_failing(checks, where, fields)
   reduce(
     fn(acc, k)
@@ -207,6 +234,11 @@ def first_failing(checks, where, fields)
   )
 end
 
+@doc """
+control_faults names what keeps an agent-writable control declaration from being admitted as one: a sealed kind, and per tier a value's ceiling and revert signal, a rule's shadow and revert signal, a program's harness, catalog and sandbox.
+
+    control_faults({"tier" => "rule", "kind" => "routing", "shadow" => true}) #=> ["revert_signal"]
+"""
 def control_faults(c)
   t = c["tier"]
   sealed = if member?(c["kind"], sealed_kinds)
@@ -248,6 +280,8 @@ end
 
 @doc """
 admitted: the declared controls each with its path and shadow sample count defaulted, a tier outside the set or a repeated name refused alone, and an agent-writable control with a fault kept operator-only; {controls:, refusals:}.
+
+    admitted([{"name" => "n", "tier" => "value", "kind" => "count"}])[:controls][0]["shadow_samples"] #=> 3
 """
 def admitted(specs)
   reduce(
@@ -284,10 +318,20 @@ def admitted(specs)
   )
 end
 
+@doc """
+agent_writable? is whether the admitted controls hold one by that name an agent may write.
+
+    agent_writable?([{"name" => "g", "agent" => true}], "g") #=> true
+"""
 def agent_writable?(controls, name)
   any?((k) -> k["name"] == name and k["agent"] == true, controls)
 end
 
+@doc """
+admitted_grants keeps each grant that names an agent principal and is signed, narrowed to the controls an agent may write, and refuses the rest alone: {grants:, refusals:}.
+
+    admitted_grants([{"principal" => "operator:o"}], [])[:refusals] #=> [{entry: "capability/operator:o", why: "principal"}]
+"""
 def admitted_grants(grants, controls)
   reduce(
     fn(acc, g)
@@ -329,6 +373,11 @@ def admitted_grants(grants, controls)
   )
 end
 
+@doc """
+surface_faults names what a surface with an agent-writable control lacks: grants, a candidate check, a live check and a kill switch; a surface with no agent control lacks nothing.
+
+    surface_faults([{"agent" => true}], [], [], nil) #=> %w[capabilities check:candidate check:live kill_switch]
+"""
 def surface_faults(controls, grants, checks, kill_switch)
   if not any?((k) -> k["agent"] == true, controls)
     []
@@ -349,6 +398,54 @@ def surface_faults(controls, grants, checks, kill_switch)
       end
     )
   end
+end
+
+test "a grant names a signed agent principal and keeps only agent-writable controls, and an agent surface needs grants, both check stages and a kill switch"
+  assert [nonempty?(" x "), nonempty?("  "), nonempty?(nil)] ==
+    [true, false, false]
+  assert check_on?({"on" => ["live"]}, "live") and not check_on?({}, "live")
+  controls = [
+    {"name" => "g", "agent" => true},
+    {"name" => "h", "agent" => false}
+  ]
+  assert agent_writable?(controls, "g") and not agent_writable?(controls, "h")
+  assert not agent_writable?(controls, "x")
+  g = admitted_grants(
+    [
+      {"principal" => "operator:o"},
+      {"principal" => "agent:a"},
+      {
+        "principal" => "agent:b",
+        "signed_by" => "operator:o",
+        "controls" => %w[g h]
+      }
+    ],
+    controls
+  )
+  assert g[:grants] ==
+    [
+      {
+        "principal" => "agent:b",
+        "signed_by" => "operator:o",
+        "controls" => ["g"]
+      }
+    ]
+  assert g[:refusals] ==
+    [
+      {entry: "capability/operator:o", why: "principal"},
+      {entry: "capability/agent:a", why: "signed_by"},
+      {entry: "capability/agent:b", why: "grant:h"}
+    ]
+  assert admitted_grants(nil, controls) == {grants: [], refusals: []}
+  assert surface_faults([{"agent" => false}], [], [], nil) == []
+  assert surface_faults(controls, [], [{"on" => ["live"]}], " ") ==
+    %w[capabilities check:candidate kill_switch]
+  assert surface_faults(
+    controls,
+    g[:grants],
+    [{"on" => %w[candidate live]}],
+    "agents"
+  ) == []
 end
 
 @doc """
@@ -423,6 +520,37 @@ def build(schema, initial, surface, opts?)
   }
 end
 
+test "build with no options verifies nothing, applies by key and reads the snapshot as its fields"
+  plain = build(
+    [],
+    {"g" => "1"},
+    {"controls" => [{"name" => "g", "tier" => "value", "kind" => "rate"}]}
+  )
+  assert plain[:refusals] == [] and plain[:controller].agent_writes.nil?
+  assert generation(plain[:controller]) == 0
+  assert (plain[:controller].fields)({"g" => "1"}) == {"g" => "1"}
+  assert act(plain[:controller], op("set", "g", "2", 1))[:receipt].gate ==
+    "identity"
+  open = build(
+    [],
+    {},
+    {
+      "controls" => [
+        {
+          "name" => "g",
+          "tier" => "value",
+          "kind" => "rate",
+          "agent" => true,
+          "ceiling" => "1..2",
+          "revert_signal" => "e"
+        }
+      ]
+    }
+  )
+  assert open[:controller].agent_writes ==
+    "capabilities,check:candidate,check:live,kill_switch"
+end
+
 @doc """
 message: the text an action's signature covers: actor, verb, control, value and nonce, one per line.
 
@@ -435,14 +563,29 @@ def message(a)
   )
 end
 
+@doc """
+generation is the controller's live generation, the number of the machine's current view.
+
+    generation(tiny({})) #=> 0
+"""
 def generation(c)
   settei::live::live_generation(c.machine)
 end
 
+@doc """
+control_named is the admitted control by that name, or nil.
+
+    control_named(tiny({}), "n")["tier"] #=> "value"
+"""
 def control_named(c, name)
   find(c.controls, (k) -> k["name"] == name)
 end
 
+@doc """
+shown is a value as a receipt writes it: <redacted> for a control whose path the schema marks secret, its text otherwise.
+
+    shown(tiny({}), "n", 2) #=> "2"
+"""
 def shown(c, control, v)
   k = control_named(c, control)
   if k != nil and settei::live::secret?(c.machine.schema, k["path"])
@@ -452,6 +595,11 @@ def shown(c, control, v)
   end
 end
 
+@doc """
+recorded appends one receipt, numbered after the last, with the value shown as shown writes it: {controller:, receipt:}.
+
+    recorded(tiny({}), 0, "operator:o", "set", "n", "2", "committed", nil, "", false)[:receipt].seq #=> 1
+"""
 def recorded(c, g, actor, verb, control, v, kind, gate, reason, page)
   r = receipt(
     size(c.receipts) + 1,
@@ -468,6 +616,11 @@ def recorded(c, g, actor, verb, control, v, kind, gate, reason, page)
   {controller: controller(**c, receipts: append(c.receipts, [r])), receipt: r}
 end
 
+@doc """
+refuse records a refusal of an action at a gate with its reason, at the current generation and without a page: {controller:, receipt:}.
+
+    refuse(tiny({}), op("set", "n", "2", 1), "kill", "off")[:receipt].gate #=> "kill"
+"""
 def refuse(c, a, gate, reason)
   recorded(
     c,
@@ -483,6 +636,53 @@ def refuse(c, a, gate, reason)
   )
 end
 
+test "a receipt counts its sequence and redacts a secret control's value, and a refusal moves nothing but the log"
+  c = get(
+    build(
+      [settei::live::rule("token", :hot, {secret: true})],
+      {"token" => "s1", "n" => "1"},
+      {
+        "controls" => [
+          {"name" => "token", "tier" => "value", "kind" => "credential"},
+          {"name" => "n", "tier" => "value", "kind" => "count"}
+        ]
+      }
+    ),
+    :controller
+  )
+  assert control_named(c, "n")["kind"] == "count" and control_named(c, "x").nil?
+  assert shown(c, "token", "s2") == "<redacted>"
+  assert shown(c, "n", 2) == "2" and shown(c, "n", nil) == ""
+  r = recorded(
+    c,
+    0,
+    "operator:o",
+    "set",
+    "token",
+    "s2",
+    "committed",
+    nil,
+    "",
+    false
+  )
+  assert r[:receipt].seq == 1 and r[:receipt].value == "<redacted>"
+  assert size(r[:controller].receipts) == 1
+  no = refuse(r[:controller], op("set", "n", "5", 1), "kill", "off")
+  assert no[:receipt].seq == 2 and no[:receipt].kind == "refused"
+  assert no[:receipt].gate == "kill" and
+    no[:receipt].reason == "off" and
+    no[:receipt].page == false
+  assert generation(no[:controller]) == 0 and
+    no[:controller].machine.current.snapshot["n"] == "1"
+  assert message(op("set", "n", "5", 1)) ==
+    join(%w[operator:o set n 5 1], line_break)
+end
+
+@doc """
+killed_by_config? is whether the config key the surface names as its kill switch reads false, off, 0 or no in the live state.
+
+    killed_by_config?(tiny({})) #=> false
+"""
 def killed_by_config?(c)
   if c.kill_switch.nil?
     false
@@ -494,17 +694,29 @@ end
 
 @doc """
 killed?: whether agent writes by this actor are switched off, for every agent, for it alone, or by the config key.
+
+    killed?(controller(**tiny({}), killed: ["agent:a"]), "agent:a") #=> true
 """
 def killed?(c, actor)
   c.killed_all or member?(actor, c.killed) or killed_by_config?(c)
 end
 
+@doc """
+tier_fits? is whether a verb writes a control of that tier: set for a value (and for any tier by an operator), propose or promote for a rule, install for a program.
+
+    [tier_fits?("value", "set", true), tier_fits?("rule", "set", true)] #=> [true, false]
+"""
 def tier_fits?(tier, verb, agent)
   verb == "set" and (tier == "value" or not agent) or
     tier == "rule" and member?(verb, %w[propose promote]) or
     tier == "program" and verb == "install"
 end
 
+@doc """
+tier_how is how an agent writes a control of a tier, as a refusal tells it.
+
+    tier_how("rule") #=> "propose, then promote"
+"""
 def tier_how(tier)
   get(
     {
@@ -516,6 +728,11 @@ def tier_how(tier)
   )
 end
 
+@doc """
+granted? is whether an actor holds a grant for an agent-writable control.
+
+    granted?(tiny({}), "agent:a", control_named(tiny({}), "n")) #=> false
+"""
 def granted?(c, actor, k)
   k["agent"] == true and
     any?(
@@ -524,6 +741,11 @@ def granted?(c, actor, k)
     )
 end
 
+@doc """
+install_fault is the gate and reason that refuse installing a catalog entry into a program control: missing from the catalog, not reviewed, not past the harness, or asking for sandbox capabilities beyond the control's; nil when it may go in.
+
+    install_fault(tiny({}), {"sandbox" => ""}, "p")[1] #=> "p is not in the catalog"
+"""
 def install_fault(c, k, v)
   e = get(c.catalog, v)
   allowed = filter((s) -> s != "", map(trim, split(k["sandbox"] or "", ",")))
@@ -543,6 +765,11 @@ def install_fault(c, k, v)
   end
 end
 
+@doc """
+promote_fault is the shadow refusal of promoting a rule: nothing in shadow, another value in shadow, a diverged shadow, or too few samples; nil when it may be promoted.
+
+    promote_fault(tiny({}), {"name" => "r"}, "x") #=> ["shadow", "nothing is in shadow"]
+"""
 def promote_fault(c, k, v)
   s = get(c.shadows, k["name"])
   if s.nil?
@@ -559,6 +786,11 @@ def promote_fault(c, k, v)
   end
 end
 
+@doc """
+gate_fault is the first gate a declared control's action fails, in order capability, tier, ceiling, then the install or promote check; nil when it passes them.
+
+    gate_fault(tiny({}), op("set", "n", "2", 1), control_named(tiny({}), "n"), false) #=> nil
+"""
 def gate_fault(c, a, k, agent)
   verb = a["verb"]
   v = a["value"]
@@ -579,6 +811,201 @@ def gate_fault(c, a, k, agent)
   end
 end
 
+@doc """
+guarded is a controller whose surface lets agent:a write a value control n within 1..5, declares a rule r and a program p, checks n at least 1 on both stages and at most 3 live, and keys its kill switch on agents; it verifies the signature "ok".
+
+    control_named(guarded({"n" => "1"}), "r")["shadow_samples"] #=> 2
+"""
+def guarded(initial)
+  get(
+    build(
+      [],
+      initial,
+      {
+        "controls" => [
+          {
+            "name" => "n",
+            "tier" => "value",
+            "kind" => "count",
+            "agent" => true,
+            "ceiling" => "1..5",
+            "revert_signal" => "err"
+          },
+          {
+            "name" => "r",
+            "tier" => "rule",
+            "kind" => "routing",
+            "shadow_samples" => 2
+          },
+          {
+            "name" => "p",
+            "tier" => "program",
+            "kind" => "handler",
+            "sandbox" => "fs"
+          }
+        ],
+        "capabilities" => [
+          {
+            "principal" => "agent:a",
+            "signed_by" => "operator:o",
+            "controls" => ["n"]
+          }
+        ],
+        "checks" => [
+          {
+            "name" => "floor",
+            "on" => %w[candidate live],
+            "path" => "n",
+            "op" => "ge",
+            "value" => "1"
+          },
+          {
+            "name" => "roof",
+            "on" => ["live"],
+            "path" => "n",
+            "op" => "le",
+            "value" => "3"
+          }
+        ],
+        "kill_switch" => "agents"
+      },
+      {verify: (_a, _m, s) -> s == "ok"}
+    ),
+    :controller
+  )
+end
+
+@doc """
+unsigned_action is an action map of an actor, verb, control and value, for the gates below the identity check.
+
+    unsigned_action("agent:a", "set", "n", "2")["verb"] #=> "set"
+"""
+def unsigned_action(actor, verb, control, v)
+  {"actor" => actor, "verb" => verb, "control" => control, "value" => v}
+end
+
+test "the kill switch reads all, one agent or the config key, and each gate names its fault"
+  on = guarded({"n" => "1", "agents" => "on"})
+  off = guarded({"n" => "1", "agents" => " Off"})
+  assert not killed_by_config?(on) and killed_by_config?(off)
+  assert not killed?(on, "agent:a") and killed?(off, "agent:a")
+  one = controller(**on, killed: ["agent:a"])
+  assert killed?(one, "agent:a") and not killed?(one, "agent:b")
+  assert killed?(controller(**on, killed_all: true), "agent:b")
+  n = control_named(on, "n")
+  assert granted?(on, "agent:a", n) and not granted?(on, "agent:b", n)
+  assert not granted?(on, "agent:a", control_named(on, "r"))
+  assert [
+    tier_fits?("value", "set", true),
+    tier_fits?("rule", "set", true),
+    tier_fits?("rule", "set", false),
+    tier_fits?("rule", "promote", true),
+    tier_fits?("program", "install", true),
+    tier_fits?("program", "set", true)
+  ] == [true, false, true, true, true, false]
+  assert [tier_how("value"), tier_how("rule"), tier_how("program")] ==
+    ["set", "propose, then promote", "install"]
+  progs = controller(
+    **on,
+    catalog: {
+      "fine" => {"reviewed" => true, "harness" => true, "sandbox" => ["fs"]},
+      "raw" => {"reviewed" => false},
+      "untried" => {"reviewed" => true},
+      "greedy" => {
+        "reviewed" => true,
+        "harness" => true,
+        "sandbox" => %w[fs net]
+      }
+    }
+  )
+  k = {"sandbox" => "fs, "}
+  assert install_fault(progs, k, "fine").nil?
+  assert install_fault(progs, k, "nope") ==
+    ["catalog", "nope is not in the catalog"]
+  assert install_fault(progs, k, "raw") == ["catalog", "raw is not reviewed"]
+  assert install_fault(progs, k, "untried") ==
+    ["harness", "untried has not passed the harness"]
+  assert install_fault(progs, k, "greedy") ==
+    ["sandbox", "greedy asks for net beyond the sandbox"]
+  r = control_named(on, "r")
+  shadowed = (sh) -> controller(**on, shadows: {"r" => sh})
+  assert promote_fault(on, r, "x") == ["shadow", "nothing is in shadow"]
+  assert promote_fault(
+    shadowed({value: "y", samples: 3, diverged: false}),
+    r,
+    "x"
+  ) == ["shadow", "the promoted value is not the one in shadow"]
+  assert promote_fault(
+    shadowed({value: "x", samples: 3, diverged: true}),
+    r,
+    "x"
+  ) == ["shadow", "the shadow diverged"]
+  assert promote_fault(
+    shadowed({value: "x", samples: 1, diverged: false}),
+    r,
+    "x"
+  ) == ["shadow", "the shadow has 1 of 2 samples"]
+  assert promote_fault(
+    shadowed({value: "x", samples: 2, diverged: false}),
+    r,
+    "x"
+  ).nil?
+  assert gate_fault(
+    controller(**on, agent_writes: "kill_switch"),
+    unsigned_action("agent:a", "set", "n", "2"),
+    n,
+    true
+  ) == ["capability", "the surface refuses agent writes: kill_switch"]
+  assert gate_fault(on, unsigned_action("agent:b", "set", "n", "2"), n, true) ==
+    ["capability", "agent:b holds no grant for n"]
+  assert gate_fault(
+    on,
+    unsigned_action("agent:a", "promote", "n", "2"),
+    n,
+    true
+  ) == ["tier", "an agent writes a value control by set"]
+  assert nth(
+    0,
+    gate_fault(on, unsigned_action("agent:a", "set", "n", "9"), n, true)
+  ) == "ceiling"
+  assert gate_fault(
+    on,
+    unsigned_action("agent:a", "set", "n", "2"),
+    n,
+    true
+  ).nil?
+  assert gate_fault(
+    on,
+    unsigned_action("operator:o", "set", "n", "9"),
+    n,
+    false
+  ).nil?
+  p = control_named(progs, "p")
+  assert gate_fault(
+    progs,
+    unsigned_action("operator:o", "install", "p", "off"),
+    p,
+    false
+  ).nil?
+  assert gate_fault(
+    progs,
+    unsigned_action("operator:o", "install", "p", "raw"),
+    p,
+    false
+  ) == ["catalog", "raw is not reviewed"]
+  assert gate_fault(
+    on,
+    unsigned_action("operator:o", "promote", "r", "x"),
+    r,
+    false
+  ) == ["shadow", "nothing is in shadow"]
+end
+
+@doc """
+kill_or_revive switches agent writes off or back on for all agents or one agent:<name>; only an operator revives: {controller:, receipt:}.
+
+    kill_or_revive(tiny({}), op("kill", "all", "", 1), true)[:controller].killed_all #=> true
+"""
 def kill_or_revive(c, a, operator)
   scope = a["control"]
   agent_scope = starts_with?(scope, "agent:")
@@ -617,6 +1044,11 @@ def kill_or_revive(c, a, operator)
   end
 end
 
+@doc """
+committed_by submits a candidate snapshot for an admitted action: a committed receipt with the generation moved (an agent change remembered until the next attested-good tick), an unchanged receipt, or a refusal at prepare.
+
+    committed_by(tiny({}), op("set", "n", "2", 1), control_named(tiny({}), "n"), false, {"g" => "0.9", "n" => "2"})[:receipt].generation #=> 1
+"""
 def committed_by(c, a, k, agent, candidate)
   t = settei::live::submit(c.machine, candidate, {cause: a["actor"]})
   o = t[:outcome]
@@ -666,6 +1098,11 @@ def committed_by(c, a, k, agent, candidate)
   end
 end
 
+@doc """
+proposed puts a rule's candidate into shadow with no samples when a dry run of it holds, else refuses it at prepare; the live state does not move.
+
+    proposed(tiny({}), op("propose", "n", "2", 1), control_named(tiny({}), "n"), {"n" => "2"})[:receipt].kind #=> "shadowed"
+"""
 def proposed(c, a, k, candidate)
   o = settei::live::dry_run_of(c.machine, candidate)
   if settei::live::outcome_kind(o) == "refused"
@@ -693,6 +1130,11 @@ def proposed(c, a, k, candidate)
   end
 end
 
+@doc """
+applied builds the candidate an action makes, refuses it at kensa when a candidate check fails, then shadows a proposal or commits the rest.
+
+    applied(tiny({}), op("set", "n", "2", 1), control_named(tiny({}), "n"), false)[:receipt].kind #=> "committed"
+"""
 def applied(c, a, k, agent)
   candidate = (c.apply)(c.machine.current.snapshot, k["path"], a["value"])
   bad = first_failing(c.checks, "candidate", (c.fields)(candidate))
@@ -705,6 +1147,11 @@ def applied(c, a, k, agent)
   end
 end
 
+@doc """
+acted runs a verified, fresh action past the kill switch, the control lookup and the gates to its write; a diverged shadow is dropped as it is refused.
+
+    acted(tiny({}), op("set", "x", "2", 1), false, true)[:receipt].gate #=> "control"
+"""
 def acted(c, a, agent, operator)
   k = control_named(c, a["control"])
   fault = if k != nil
@@ -732,8 +1179,161 @@ def acted(c, a, agent, operator)
   end
 end
 
+test "a kill or revive is scoped, a write commits, stays unchanged, shadows or is refused, and only acted's gates reach it"
+  on = guarded({"n" => "1", "agents" => "on"})
+  no = kill_or_revive(
+    on,
+    unsigned_action("agent:a", "revive", "all", ""),
+    false
+  )
+  assert no[:receipt].gate == "capability" and not no[:controller].killed_all
+  assert get(
+    kill_or_revive(on, unsigned_action("operator:o", "kill", "n", ""), true),
+    :receipt
+  ).gate == "control"
+  all = kill_or_revive(
+    on,
+    unsigned_action("operator:o", "kill", "all", ""),
+    true
+  )
+  assert all[:controller].killed_all and
+    all[:receipt].kind == "killed" and
+    all[:receipt].control == "all"
+  back = kill_or_revive(
+    all[:controller],
+    unsigned_action("operator:o", "revive", "all", ""),
+    true
+  )
+  assert not back[:controller].killed_all and back[:receipt].kind == "revived"
+  twice = kill_or_revive(
+    get(
+      kill_or_revive(
+        on,
+        unsigned_action("agent:a", "kill", "agent:b", ""),
+        false
+      ),
+      :controller
+    ),
+    unsigned_action("agent:a", "kill", "agent:b", ""),
+    false
+  )
+  assert twice[:controller].killed == ["agent:b"]
+  n = control_named(on, "n")
+  done = committed_by(
+    on,
+    unsigned_action("agent:a", "set", "n", "3"),
+    n,
+    true,
+    {"n" => "3", "agents" => "on"}
+  )
+  assert done[:receipt].kind == "committed" and done[:receipt].generation == 1
+  assert done[:controller].since_good == ["n"]
+  by_operator = committed_by(
+    on,
+    unsigned_action("operator:o", "set", "n", "3"),
+    n,
+    false,
+    {"n" => "3", "agents" => "on"}
+  )
+  assert by_operator[:controller].since_good == []
+  same = committed_by(
+    on,
+    unsigned_action("agent:a", "set", "n", "1"),
+    n,
+    true,
+    {"n" => "1", "agents" => "on"}
+  )
+  assert same[:receipt].kind == "unchanged" and
+    same[:controller].since_good == []
+  low = committed_by(
+    on,
+    unsigned_action("operator:o", "set", "n", "0"),
+    n,
+    false,
+    {"n" => "0", "agents" => "on"}
+  )
+  assert low[:receipt].gate == "prepare" and generation(low[:controller]) == 0
+  r = control_named(on, "r")
+  put = proposed(
+    on,
+    unsigned_action("operator:o", "propose", "r", "x"),
+    r,
+    {"n" => "1", "agents" => "on", "r" => "x"}
+  )
+  assert put[:receipt].kind == "shadowed" and generation(put[:controller]) == 0
+  assert put[:controller].shadows ==
+    {"r" => {value: "x", samples: 0, diverged: false}}
+  assert get(
+    proposed(
+      on,
+      unsigned_action("operator:o", "propose", "r", "x"),
+      r,
+      {"n" => "0"}
+    ),
+    :receipt
+  ).gate == "prepare"
+  assert get(
+    applied(on, unsigned_action("agent:a", "set", "n", "0"), n, true),
+    :receipt
+  ).gate == "kensa"
+  assert get(
+    applied(on, unsigned_action("operator:o", "propose", "r", "x"), r, false),
+    :receipt
+  ).kind == "shadowed"
+  assert get(
+    applied(on, unsigned_action("agent:a", "set", "n", "2"), n, true),
+    :receipt
+  ).kind == "committed"
+  assert get(
+    acted(on, unsigned_action("agent:a", "set", "n", "2"), true, false),
+    :receipt
+  ).kind == "committed"
+  assert get(
+    acted(on, unsigned_action("agent:a", "set", "x", "2"), true, false),
+    :receipt
+  ).gate == "control"
+  assert get(
+    acted(
+      guarded({"n" => "1", "agents" => "no"}),
+      unsigned_action("agent:a", "set", "n", "2"),
+      true,
+      false
+    ),
+    :receipt
+  ).gate == "kill"
+  assert get(
+    acted(on, unsigned_action("operator:o", "kill", "all", ""), false, true),
+    :receipt
+  ).kind == "killed"
+  diverged = controller(
+    **on,
+    shadows: {"r" => {value: "x", samples: 5, diverged: true}}
+  )
+  dropped = acted(
+    diverged,
+    unsigned_action("operator:o", "promote", "r", "x"),
+    false,
+    true
+  )
+  assert dropped[:receipt].reason == "the shadow diverged" and
+    dropped[:controller].shadows == {}
+  early = controller(
+    **on,
+    shadows: {"r" => {value: "x", samples: 0, diverged: false}}
+  )
+  kept = acted(
+    early,
+    unsigned_action("operator:o", "promote", "r", "x"),
+    false,
+    true
+  )
+  assert kept[:receipt].gate == "shadow" and kept[:controller].shadows != {}
+end
+
 @doc """
 act: one signed action through the frame: {controller:, receipt:}. The action is a map with actor, verb (set, propose, promote, install, kill, revive), control, value, nonce and signature; a refusal names its gate and changes nothing but the receipt log and the actor's last nonce.
+
+    act(tiny({}), op("set", "n", "2", 1))[:receipt].kind #=> "committed"
 """
 def act(c, a)
   actor = a["actor"] or ""
@@ -766,6 +1366,8 @@ end
 
 @doc """
 observe: one shadow observation of a rule: {controller:, samples:}, or a kyohi refusal when nothing is in shadow; a false observation marks the shadow diverged.
+
+    ok?(observe(tiny({}), "n", true)) #=> false
 """
 def observe(c, name, fine)
   s = get(c.shadows, name)
@@ -786,6 +1388,29 @@ def observe(c, name, fine)
   end
 end
 
+test "an observation counts a shadow's samples and a false one marks it diverged, and with nothing in shadow it is refused"
+  on = guarded({"n" => "1", "agents" => "on"})
+  none = observe(on, "r", true)
+  assert not ok?(none) and kyohi::refusal_of(none)[0] == :no_shadow
+  sh = controller(
+    **on,
+    shadows: {"r" => {value: "x", samples: 0, diverged: false}}
+  )
+  once = value(observe(sh, "r", true))
+  assert once[:samples] == 1 and not once[:controller].shadows["r"][:diverged]
+  twice = value(observe(once[:controller], "r", false))
+  assert twice[:samples] == 2 and twice[:controller].shadows["r"][:diverged]
+  assert get(
+    value(observe(twice[:controller], "r", true))[:controller].shadows["r"],
+    :diverged
+  )
+end
+
+@doc """
+reverted submits the last attested-good snapshot back as a paging receipt: reverted, unchanged, or refused with the reason when there is nothing older to go back to or the revert itself is refused.
+
+    reverted(tiny({}), "why", "signal", "n")[:receipt].reason #=> "why; no attested-good generation to revert to"
+"""
 def reverted(c, why, gate, control)
   good = c.good
   if good.n == generation(c)
@@ -850,6 +1475,8 @@ end
 
 @doc """
 tick: the live checks on the live state: {controller:, receipt: nil} with the live generation now attested good, or a revert to the last attested-good generation with a paging receipt.
+
+    tick(tiny({}))[:receipt] #=> nil
 """
 def tick(c)
   live = c.machine.current
@@ -871,8 +1498,31 @@ def tick(c)
   end
 end
 
+test "a tick attests the live state good, and a live check that fails reverts to the last good generation with a page"
+  on = guarded({"n" => "1", "agents" => "on"})
+  fine = tick(on)
+  assert fine[:receipt].nil? and fine[:controller].good == on.machine.current
+  high = committed_by(
+    on,
+    unsigned_action("operator:o", "set", "n", "4"),
+    control_named(on, "n"),
+    false,
+    {"n" => "4", "agents" => "on"}
+  )
+  assert generation(high[:controller]) == 1
+  back = tick(high[:controller])
+  assert back[:receipt].kind == "reverted" and
+    back[:receipt].gate == "live_check"
+  assert back[:receipt].page and back[:receipt].control == "roof"
+  assert back[:controller].machine.current.snapshot["n"] == "1"
+  assert back[:controller].since_good == [] and
+    generation(back[:controller]) == 2
+end
+
 @doc """
 signal: a revert signal: a revert to the last attested-good generation when an agent change guarded by that signal is pending, else {controller:, receipt: nil}.
+
+    signal(tiny({}), "errors")[:receipt] #=> nil
 """
 def signal(c, name)
   hit = any?(
@@ -889,6 +1539,11 @@ def signal(c, name)
   end
 end
 
+@doc """
+present is the pairs whose value is not nil, as a map.
+
+    present([["a", 1], ["b", nil]]) #=> {"a" => 1}
+"""
 def present(pairs)
   reduce(
     fn(acc, p)
@@ -914,6 +1569,8 @@ end
 
 @doc """
 declaration: the surface as the factory's live_control section: each control with live derived from its reload class, the admitted grants, the checks and the kill switch.
+
+    declaration(tiny({}))["controls"][0]["live"] #=> true
 """
 def declaration(c)
   schema = c.machine.schema
@@ -984,6 +1641,58 @@ def gaps(d)
   )
 end
 
+test "a declaration lists each control with live from its reload class, the grants, the checks and the kill switch, and a restart control is a gap"
+  assert present([["a", 1], ["b", nil], ["c", false]]) ==
+    {"a" => 1, "c" => false}
+  assert [
+    live_class?(:hot),
+    live_class?(:rebind),
+    live_class?(:restart),
+    live_class?(:process)
+  ] == [true, true, false, false]
+  on = guarded({"n" => "1", "agents" => "on"})
+  d = declaration(
+    controller(
+      **on,
+      machine: settei::live::register(
+        [settei::live::rule("p", :restart)],
+        [],
+        {"n" => "1"},
+        {}
+      )
+    )
+  )
+  assert map((k) -> k["name"], d["controls"]) == %w[n r p]
+  assert d["controls"][0] ==
+    {
+      "name" => "n",
+      "tier" => "value",
+      "kind" => "count",
+      "live" => true,
+      "agent" => true,
+      "ceiling" => "1..5",
+      "revert_signal" => "err"
+    }
+  assert d["controls"][1]["shadow"] == false and d["controls"][2]["shadow"].nil?
+  assert d["capabilities"] ==
+    [
+      {
+        "principal" => "agent:a",
+        "signed_by" => "operator:o",
+        "controls" => ["n"]
+      }
+    ]
+  assert d["checks"] ==
+    [
+      {"name" => "floor", "on" => %w[candidate live]},
+      {"name" => "roof", "on" => ["live"]}
+    ]
+  assert d["kill_switch"] == "agents"
+  assert gaps(d) == ["control/p"]
+  assert gaps({}) == []
+  assert declaration(tiny({}))["kill_switch"].nil?
+end
+
 @doc """
 kensa_op: the check op a kensa compare operator spells, nil for one that is not compiled.
 
@@ -1022,6 +1731,11 @@ def negated_op(op)
   )
 end
 
+@doc """
+scalar_text is a kensa value as check text: text stays, anything else is its to_s.
+
+    [scalar_text("a"), scalar_text(5)] #=> ["a", "5"]
+"""
 def scalar_text(v)
   if string?(v)
     v
@@ -1030,6 +1744,11 @@ def scalar_text(v)
   end
 end
 
+@doc """
+compiled_assertion is one kensa assertion on live config as ["check", check] or ["refused", why]: eq and compare become an op check (negated when should is false), be_in an in check, exists a predicate; an assertion with no property or another type is refused.
+
+    compiled_assertion({"type" => "compare", "property" => "t", "op" => ">=", "value" => 5}) #=> ["check", {"path" => "t", "op" => "ge", "value" => "5"}]
+"""
 def compiled_assertion(a)
   kind = a["type"]
   path = a["property"]
@@ -1085,6 +1804,11 @@ def compiled_assertion(a)
   end
 end
 
+@doc """
+negated_in is the predicate check of a be_in assertion with should false: the reason when the field holds one of the forbidden values, nil otherwise.
+
+    negated_in({"path" => "m", "value" => "off"})({"m" => "off"}) #=> "m is off, which a kensa control forbids"
+"""
 def negated_in(chk)
   path = chk["path"]
   allowed = split(chk["value"], "|")
@@ -1094,6 +1818,17 @@ def negated_in(chk)
       "#{path} is #{v}, which a kensa control forbids"
     end
   end
+end
+
+test "every kensa compare operator and its negation, a scalar as text and a forbidden set are compiled as the contract says"
+  assert map(kensa_op, %w[> >= < <= == != =~]) ==
+    ["gt", "ge", "lt", "le", "eq", "ne", nil]
+  assert map(negated_op, %w[gt ge lt le eq ne]) == %w[le lt ge gt ne eq]
+  assert negated_op("in").nil?
+  assert [scalar_text("a"), scalar_text(5), scalar_text(true)] == %w[a 5 true]
+  forbid = negated_in({"path" => "m", "value" => "off|down"})
+  assert forbid({"m" => "down"}) == "m is down, which a kensa control forbids"
+  assert forbid({"m" => "up"}).nil? and forbid({}).nil?
 end
 
 @doc """
@@ -1223,12 +1958,27 @@ def action_of(payload)
   end
 end
 
+@doc """
+VECTORS_SHA256 is the sha256 of the shared control vector file, the digest the Rust and Go suites pin too.
+
+    size(VECTORS_SHA256) #=> 64
+"""
 VECTORS_SHA256 = "545e72a91d0f8615705305a8cf2ce5b36491dca86998e722fa868cc467bba793"
 
+@doc """
+vectors_text is the shared control vector file's text, read from this package's fixtures.
+
+    digest_hex("sha256", vectors_text) == VECTORS_SHA256 #=> true
+"""
 def vectors_text()
   fixture("settei/control", "vectors.json")
 end
 
+@doc """
+vector_schema is a vector case's schema rows as settei::live rules: prefix, reload class and secret.
+
+    settei::live::secret?(vector_schema({"schema" => [{"prefix" => "auth", "class" => "hot", "secret" => true}]}), "auth") #=> true
+"""
 def vector_schema(c)
   map(
     fn(r)
@@ -1242,6 +1992,11 @@ def vector_schema(c)
   )
 end
 
+@doc """
+key_verifier is the vectors' verify function: a signature holds when it is the sha256 of the actor's key and the message, one per line.
+
+    key_verifier({})("agent:a", "m", "x") #=> false
+"""
 def key_verifier(keys)
   fn(actor, msg, sig)
     k = get(keys, actor)
@@ -1249,6 +2004,11 @@ def key_verifier(keys)
   end
 end
 
+@doc """
+signed_action is a vector step's action map, signed with the actor's key when sign is good, with a wrong key when it is bad, and unsigned otherwise.
+
+    signed_action({"actor" => "agent:a", "sign" => "none"}, {})["signature"] #=> nil
+"""
 def signed_action(spec, keys)
   a = {
     "actor" => spec["actor"],
@@ -1273,6 +2033,11 @@ def signed_action(spec, keys)
   end
 end
 
+@doc """
+receipt_problems is each way a receipt misses a vector step's expected kind, gate, generation and page; an expectation left out is not checked.
+
+    receipt_problems("t", {"gate" => nil}, receipt(1, 0, "operator:o", "set", "n", "2", "committed", nil, "", false), 0) #=> []
+"""
 def receipt_problems(tag, e, r, g)
   append(
     append(
@@ -1298,6 +2063,11 @@ def receipt_problems(tag, e, r, g)
   )
 end
 
+@doc """
+fields_problems is each expected field the controller's live snapshot does not hold.
+
+    fields_problems("t", {"n" => "2"}, tiny({})) #=> ["t: field n: want 2, got 1"]
+"""
 def fields_problems(tag, want, c)
   live = c.machine.current.snapshot
   flat_map(
@@ -1308,6 +2078,11 @@ def fields_problems(tag, want, c)
   )
 end
 
+@doc """
+step_run runs one vector step (an action, a file edit, a shadow observation, a tick or a signal) and answers the next controller and each expectation it missed: {controller:, problems:}.
+
+    step_run(tiny({}), {"tick" => true}, {}, "s")[:problems] #=> []
+"""
 def step_run(c, step, keys, tag)
   e = step["expect"]
   if step["act"] != nil
@@ -1393,6 +2168,11 @@ def step_run(c, step, keys, tag)
   end
 end
 
+@doc """
+sorted_refusals is a list of refusals, keyed by symbol or by text, as sorted "entry why" lines so two lists compare in any order.
+
+    sorted_refusals([{entry: "b", why: "x"}, {"entry" => "a", "why" => "y"}]) #=> ["a y", "b x"]
+"""
 def sorted_refusals(rs)
   sort_keyed(
     (t) -> t,
@@ -1400,6 +2180,145 @@ def sorted_refusals(rs)
   )
 end
 
+test "the vector runner signs, verifies, compares receipts and fields, and runs each kind of step"
+  keys = {"operator:o" => "k1"}
+  rows = vector_schema(
+    {
+      "schema" => [
+        {"prefix" => "auth", "class" => "rebind", "secret" => true},
+        {"prefix" => "n", "class" => "hot"}
+      ]
+    }
+  )
+  assert settei::live::secret?(rows, "auth") and
+    not settei::live::secret?(rows, "n")
+  assert settei::live::class_of(rows, "auth") == :rebind
+  verify = key_verifier(keys)
+  sig = digest_hex("sha256", join(%w[k1 m], line_break))
+  assert verify("operator:o", "m", sig) and not verify("agent:b", "m", sig)
+  assert not verify("operator:o", "m", "x")
+  spec = {
+    "actor" => "operator:o",
+    "verb" => "set",
+    "control" => "n",
+    "value" => "2",
+    "nonce" => 1
+  }
+  good = signed_action({**spec, "sign" => "good"}, keys)
+  assert verify("operator:o", message(good), good["signature"])
+  bad = signed_action({**spec, "sign" => "bad"}, keys)
+  assert bad["signature"] != nil and
+    not verify("operator:o", message(bad), bad["signature"])
+  assert signed_action(spec, keys)["signature"].nil?
+  r = receipt(1, 1, "operator:o", "set", "n", "2", "committed", nil, "", false)
+  assert receipt_problems(
+    "t",
+    {"kind" => "committed", "gate" => nil, "generation" => 1, "page" => false},
+    r,
+    1
+  ) == []
+  assert receipt_problems("t", {"kind" => "refused", "gate" => "kill"}, r, 1) ==
+    ["t: kind (): want refused, got committed", "t: gate (): want kill, got "]
+  assert receipt_problems("t", {"generation" => 2, "page" => true}, r, 1) ==
+    ["t: generation: want 2, got 1", "t: page: want true, got false"]
+  c = get(
+    build(
+      [],
+      {"n" => "1"},
+      {"controls" => [{"name" => "n", "tier" => "value", "kind" => "count"}]},
+      {verify:}
+    ),
+    :controller
+  )
+  assert fields_problems("t", {"n" => "1"}, c) == [] and
+    fields_problems("t", nil, c) == []
+  assert fields_problems("t", {"n" => "2"}, c) == ["t: field n: want 2, got 1"]
+  acted_step = step_run(
+    c,
+    {
+      "act" => {**spec, "sign" => "good"},
+      "expect" => {
+        "kind" => "committed",
+        "gate" => nil,
+        "generation" => 1,
+        "cause" => "operator:o"
+      }
+    },
+    keys,
+    "s"
+  )
+  assert acted_step[:problems] == [] and
+    generation(acted_step[:controller]) == 1
+  filed = step_run(
+    c,
+    {
+      "file" => {"n" => "3"},
+      "expect" => {"outcome" => "committed", "generation" => 1}
+    },
+    keys,
+    "s"
+  )
+  assert filed[:problems] == [] and
+    filed[:controller].machine.current.snapshot["n"] == "3"
+  assert get(
+    step_run(
+      c,
+      {
+        "observe" => {"control" => "n", "ok" => true},
+        "expect" => {"error" => true}
+      },
+      keys,
+      "s"
+    ),
+    :problems
+  ) == []
+  assert get(
+    step_run(
+      c,
+      {"observe" => {"control" => "n", "ok" => true}, "expect" => {}},
+      keys,
+      "s"
+    ),
+    :problems
+  ) == ["s: observe refused: n has nothing in shadow"]
+  shadowed = controller(
+    **c,
+    shadows: {"n" => {value: "2", samples: 0, diverged: false}}
+  )
+  assert get(
+    step_run(
+      shadowed,
+      {
+        "observe" => {"control" => "n", "ok" => true},
+        "expect" => {"samples" => 1}
+      },
+      keys,
+      "s"
+    ),
+    :problems
+  ) == []
+  assert step_run(c, {"tick" => true}, keys, "s")[:problems] == []
+  assert size(
+    get(
+      step_run(
+        c,
+        {"signal" => "x", "expect" => {"kind" => "reverted"}},
+        keys,
+        "s"
+      ),
+      :problems
+    )
+  ) == 1
+  assert sorted_refusals(
+    [{entry: "b", why: "x"}, {"entry" => "a", "why" => "y"}]
+  ) == ["a y", "b x"]
+end
+
+@doc """
+case_problems runs one control vector case: its registration refusals and agent-writes verdict, every step, the receipt log and the declaration with its gaps; the problems it finds, none when the case holds.
+
+    case_problems({"name" => "empty", "schema" => [], "initial" => {}, "surface" => {"controls" => []}, "register" => {"refusals" => [], "agent_writes" => "ok"}, "steps" => []}, {}) #=> []
+"""
 def case_problems(c, keys)
   name = c["name"]
   built = build(
@@ -1543,6 +2462,11 @@ test "each check op, a reversed range, a predicate check and a program missing i
   assert d[:refusals] == [{entry: "control/a", why: "duplicate"}]
 end
 
+@doc """
+tiny is a controller with one value control n, initial g 0.9 and n 1, which verifies the signature "ok"; opts add to build's options.
+
+    tiny({}).controls[0]["name"] #=> "n"
+"""
 def tiny(opts)
   get(
     build(
@@ -1559,6 +2483,11 @@ def tiny(opts)
   )
 end
 
+@doc """
+op is an operator:o action with the signature tiny verifies.
+
+    op("set", "n", "2", 1)["actor"] #=> "operator:o"
+"""
 def op(verb, control, value, nonce)
   {
     "actor" => "operator:o",
