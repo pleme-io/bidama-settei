@@ -7,7 +7,7 @@ A reducer is a pure step from its previous state and an `input` (generation, sna
 """
 
 use("fairu", [:fixture])
-use("kyohi", %i[ok ok? refusal refused value why])
+use("kyohi", %i[ok ok? refusal refused value])
 use("retsu", %i[enumerate first flat_map is_empty size])
 
 union effect =
@@ -354,7 +354,7 @@ end
 @doc """
 run_step: one reducer's step on an input, as a kyohi result: its own refusal, a raise as `panicked: …`, a step past the budget as `timed out: over Nms`.
 
-    why(kyohi::refusal_of(run_step(reducer("a", (_i) -> raise(:boom, "probe panic")), nil, nil))) #=> "panicked: probe panic"
+    second(kyohi::refusal_of(run_step(reducer("a", (_i) -> raise(:boom, "probe panic")), nil, nil))) #=> "panicked: probe panic"
 """
 def run_step(r, i, budget_ms)
   if budget_ms.nil?
@@ -395,7 +395,7 @@ def register(schema, reducers, initial, opts?)
         if not ok?(res)
           raise(
             :initial,
-            "reducer #{r[:name]} refused the initial config: #{why(kyohi::refusal_of(res))}",
+            "reducer #{r[:name]} refused the initial config: #{second(kyohi::refusal_of(res))}",
             {data: {names: [r[:name]]}}
           )
         end
@@ -573,7 +573,7 @@ def prepared_steps(m, candidate, next, changed)
             failed: nil
           }
         else
-          assoc(acc, :failed, [r[:name], why(kyohi::refusal_of(res))])
+          assoc(acc, :failed, [r[:name], second(kyohi::refusal_of(res))])
         end
       end
     end,
@@ -831,7 +831,7 @@ end
 def tried(apply, e)
   res = apply(e)
   if kyohi::result?(res) and not ok?(res)
-    why(kyohi::refusal_of(res))
+    second(kyohi::refusal_of(res))
   end
 rescue err
   "panicked: #{err.message}"

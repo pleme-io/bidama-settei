@@ -7,7 +7,7 @@ A control is a declared field an actor may change while the program runs, in one
 """
 
 use("fairu", [:fixture])
-use("kyohi", %i[ok ok? refusal refused value why])
+use("kyohi", %i[ok ok? refusal refused value])
 use("moji", [:trim])
 use("retsu", %i[enumerate flat_map is_empty size])
 use("settei/live")
@@ -1362,7 +1362,7 @@ def step_run(c, step, keys, tag)
     else
       {
         controller: c,
-        problems: ["#{tag}: observe refused: #{why(kyohi::refusal_of(res))}"]
+        problems: ["#{tag}: observe refused: #{second(kyohi::refusal_of(res))}"]
       }
     end
   else
