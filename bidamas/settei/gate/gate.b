@@ -9,6 +9,11 @@ A finding is keyed `<rule>::<repo>/<file>` and measures the lines of that file t
 use("moji", %i[after_first before_first includes lines trim])
 use("retsu", %i[first flat_map is_empty size])
 
+@doc """
+WAIVER is the marker a source file writes, followed by a reason, to leave itself out of the gate.
+
+    waiver("// #{WAIVER} reads the boot token") #=> "reads the boot token"
+"""
 WAIVER = "live-config-waiver:"
 
 @doc """
@@ -27,6 +32,12 @@ env_exempt: the names whose read is the host's, not a setting: a `rust-env` line
 """
 def env_exempt()
   %w[HOME PATH USER TMPDIR XDG_ CARGO_ RUST_LOG]
+end
+
+test "every exempt host name keeps an env read out of the gate, and a setting name does not"
+  assert map((n) -> rust_env("env::var(\"#{n}\")"), env_exempt) ==
+    map((_n) -> false, env_exempt)
+  assert rust_env("env::var(\"UKAI_PORT\")")
 end
 
 @doc """
@@ -99,6 +110,20 @@ def rust_fanout(line)
   includes(line, "Vec<mpsc::Sender<Arc<")
 end
 
+test "each line probe matches its own shape and refuses its near misses"
+  assert any_of("a ConfigStore b", %w[x ConfigStore])
+  assert not any_of("", ["x"]) and not any_of("x", [])
+  assert rust_env("let p = env::var_os(\"PORT\");")
+  assert not rust_env("let h = env::var(\"XDG_CONFIG_HOME\");")
+  assert rust_parse("figment::Figment::from(Toml::file(p))")
+  assert not rust_parse("serde_json::from_str(&s)")
+  assert rust_restart_store("ConfigStore::<C>::load_and_watch(p, cb)")
+  assert not rust_restart_store("let s = Store::<C>::load(&p)?;")
+  assert rust_restart_store("let s: ConfigStore<C> = Store::<C>::load(&p)?;")
+  assert rust_fanout("subs: Vec<mpsc::Sender<Arc<C>>>,")
+  assert not rust_fanout("subs: Vec<Sender<C>>,")
+end
+
 @doc """
 blue_getenv: whether a blue line reads the environment.
 
@@ -107,6 +132,11 @@ blue_getenv: whether a blue line reads the environment.
 """
 def blue_getenv(line)
   includes(line, "getenv(")
+end
+
+test "blue_getenv matches a getenv call and not a word that only holds getenv"
+  assert blue_getenv("x = getenv(\"A\", nil)")
+  assert not blue_getenv("x = getenv_names")
 end
 
 @doc """
@@ -159,6 +189,22 @@ def rules()
   ]
 end
 
+test "each rule's line test is its probe, and its needles let a matching line through"
+  hits = map((r) -> [r[:name], r[:hit]("#{first(r[:needles])}(x)")], rules)
+  assert size(rules) == 5
+  assert map((r) -> r[:ext], rules) == %w[.rs .rs .rs .rs .b]
+  assert member?(["blue-getenv", true], hits)
+  assert member?(["rust-fanout", true], hits)
+end
+
+test "a rule applies to its extension, and a config rule only under a config path"
+  fanout = rules[3]
+  assert applies(fanout, "src/config/subs.rs")
+  assert not applies(fanout, "src/subs.rs")
+  assert not applies(rules[4], "src/main.rs")
+  assert applies(rules[4], "lib/app.b")
+end
+
 @doc """
 applies: whether a rule reads the file at a repository-relative path.
 
@@ -189,6 +235,15 @@ def rule_counts(rel, text)
       map((r) -> {rule: r[:name], size: size(filter(r[:hit], ls))}, due)
     )
   end
+end
+
+test "rule_counts counts lines per rule, leaves out a rule a needle matched but no line did, and reads no rule off its extension"
+  assert rule_counts(
+    "src/main.rs",
+    join_lines(["env::var(\"A\")", "env::var(\"HOME\")", "fn x() {}"])
+  ) == [{rule: "rust-env", size: 1}]
+  assert rule_counts("src/main.rs", "env::var(\"HOME\")") == []
+  assert rule_counts("src/main.py", "env::var(\"A\")") == []
 end
 
 @doc """
@@ -229,6 +284,17 @@ def skipped_dir(name)
   member?(name, %w[tests target vendor node_modules]) or
     starts_with?(name, "result") or
     starts_with?(name, ".")
+end
+
+test "the walk skips tests, vendor, targets, results and hidden trees, and reads only non-test rust and blue sources"
+  assert map(
+    skipped_dir,
+    %w[tests target vendor node_modules result .git src lib]
+  ) == [true, true, true, true, true, true, false, false]
+  assert map(
+    source_file,
+    %w[main.rs app.b load_test.rs app_test.b flake.nix]
+  ) == [true, true, false, false, false]
 end
 
 @doc """
@@ -272,6 +338,12 @@ def repo_of(key)
   before_first(after_first(key, "::"), "/")
 end
 
+test "repo_of reads the repository out of a finding and a blind place alike"
+  assert repo_of(finding("rust-env", "ukai", "src/a.rs", 1)[:key]) == "ukai"
+  assert repo_of(blind("read::sodan/src/a.rs", "x")[:key]) == "sodan"
+  assert blind("k", "why") == {key: "k", blind: "why"}
+end
+
 @doc """
 files_under: the source files under a directory, each `{path:}`, the skipped trees left out; a directory that cannot be listed, or a tree past depth_limit, is one `{blind:}` entry with its reason.
 
@@ -303,12 +375,32 @@ rescue e
   [{blind: "#{dir}: #{e.message}"}]
 end
 
+test "files_under lists the sources of a tree, leaves skipped trees and non-sources out, and is blind past the depth limit"
+  root = tree(
+    scratch("files"),
+    [%w[src/a.rs x], %w[src/b.md x], %w[tests/c.rs x]]
+  )
+  assert map((f) -> path_basename(f[:path]), files_under(root, 0)) == ["a.rs"]
+  assert files_under(root, depth_limit + 1)[0][:blind] != nil
+  rm_rf(root)
+end
+
+@doc """
+read_text reads a file as text, `{text:}`, or answers `{blind:}` with the reason it could not.
+
+    read_text("/nonexistent/fleet/a.rs")[:blind] != nil #=> true
+"""
 def read_text(path)
   {text: read_file(path)}
 rescue e
   {blind: e.message}
 end
 
+@doc """
+file_findings measures one file of a repository: a blind finding when it cannot be read, its waiver when it holds one, else one finding per rule that matches its lines.
+
+    file_findings("ukai", "/nonexistent", "/nonexistent/src/main.rs")[0][:key] #=> "read::ukai/src/main.rs"
+"""
 def file_findings(repo, dir, path)
   rel = after_first(path, "#{dir}/")
   got = read_text(path)
@@ -325,6 +417,23 @@ def file_findings(repo, dir, path)
       )
     end
   end
+end
+
+test "read_text answers the text of a file, and file_findings turns it into findings or a waiver"
+  root = tree(
+    scratch("file"),
+    [
+      ["ukai/src/a.rs", "env::var(\"A\")"],
+      ["ukai/src/w.rs", join_lines(["// #{WAIVER} boot", "env::var(\"A\")"])]
+    ]
+  )
+  dir = path_join(root, "ukai")
+  assert read_text(path_join(dir, "src/a.rs")) == {text: "env::var(\"A\")"}
+  assert file_findings("ukai", dir, path_join(dir, "src/a.rs")) ==
+    [finding("rust-env", "ukai", "src/a.rs", 1)]
+  assert file_findings("ukai", dir, path_join(dir, "src/w.rs")) ==
+    [{waiver: "ukai/src/w.rs", reason: "boot"}]
+  rm_rf(root)
 end
 
 @doc """
@@ -386,6 +495,27 @@ rescue _e
   []
 end
 
+test "a model repository yields nothing, a worktree folder is not a repository, and repos lists the rest sorted"
+  base = scratch("repos")
+  root = tree(
+    base,
+    [
+      ["zeta/a.b", "x = getenv(\"A\")"],
+      ["alpha/a.b", "x = getenv(\"A\")"],
+      ["shikumi/a.rs", "env::var(\"A\")"],
+      ["alpha.wt/.git", "gitdir: #{base}/alpha/.git/worktrees/alpha.wt"],
+      [".cache/a.b", "x = getenv(\"A\")"]
+    ]
+  )
+  assert member?("shikumi", model_repos)
+  assert repo(root, "shikumi") == []
+  assert repo(root, "alpha") == [finding("blue-getenv", "alpha", "a.b", 1)]
+  assert worktree?(path_join(root, "alpha.wt"))
+  assert not worktree?(path_join(root, "alpha"))
+  assert repos(root) == %w[alpha shikumi zeta]
+  rm_rf(root)
+end
+
 @doc """
 fleet: every finding, blind place and waiver under a fleet root, one repository per directory directly under it. A root that is absent, unreadable or holds no repository is one blind finding.
 
@@ -431,9 +561,18 @@ end
 measured_with: the measures carrying a value for a field - the one shape
 behind findings, blinds and waivers (the duplicate-shape ratchet moved
 this group to one word).
+
+    measured_with([{key: "a", size: 1}, blind("b", "x")], :blind) #=> [blind("b", "x")]
 """
 def measured_with(measured, key)
   filter((m) -> get(m, key) != nil, measured)
+end
+
+test "measured_with keeps the measures that carry the field, whichever kind they are"
+  m = [finding("r", "a", "f", 1), blind("b", "x"), {waiver: "r/f", reason: "y"}]
+  assert measured_with(m, :waiver) == [{waiver: "r/f", reason: "y"}]
+  assert measured_with(m, :size) == [finding("r", "a", "f", 1)]
+  assert measured_with(m, :absent) == []
 end
 
 @doc """
@@ -454,6 +593,11 @@ def totals(measured)
   )
 end
 
+@doc """
+tree writes each `[path, text]` pair under a root, making the directories it needs, and answers the root: the fleet a test walks.
+
+    read_file(path_join(tree(scratch("doc"), [["r/a.rs", "fn main() {}"]]), "r/a.rs")) #=> "fn main() {}"
+"""
 def tree(root, files)
   map(
     fn(f)
@@ -466,6 +610,11 @@ def tree(root, files)
   root
 end
 
+@doc """
+scratch is a fresh temporary directory for one test, named by its tag.
+
+    includes(scratch("doc"), "settei-gate-doc") #=> true
+"""
 def scratch(tag)
   temp_dir("settei-gate-#{tag}")
 end
