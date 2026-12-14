@@ -15,14 +15,24 @@ use("kousei")
 use("kyohi", %i[enforce exit_status refusal])
 use("moji", %i[env_key pad_right])
 use("retsu", %i[first flat_map index_of rest size take_while])
-use("tesuto", [:needs_blue])
+use("tesuto", %i[caught needs_blue raises?])
 
 legacy_names("0.1.1", [["coerce_as", "settei::scalar", ""]])
 
+@doc """
+env_prefix: the start every environment name of an app shares: the app upcased, a hyphen an underscore, then one underscore.
+
+    env_prefix("ola-mundo") #=> "OLA_MUNDO_"
+"""
 def env_prefix(app)
   env_key([app, ""])
 end
 
+@doc """
+env_name: the environment name that sets one setting of an app: its prefix, then the path's env_suffix.
+
+    env_name("ola-mundo", %w[flags shout]) #=> "OLA_MUNDO_FLAGS__SHOUT"
+"""
 def env_name(app, path)
   "#{env_prefix(app)}#{env_suffix(path)}"
 end
@@ -134,6 +144,11 @@ def env_clashes(prefix, named)
   )
 end
 
+@doc """
+kind_of: the kind a plain record's value is read as: :bool, :int, :float, :text, :map, or :other for anything else (a list, nil).
+
+    map(kind_of, [true, 1, 1.5, "a", {"x" => 1}, nil]) #=> %i[bool int float text map other]
+"""
 def kind_of(v)
   if v == true or v == false
     :bool
@@ -162,8 +177,29 @@ def same_kind?(default, v)
   fits?(kind_of(default), v)
 end
 
+test "kind_of names each kind a plain record holds, a list and nil as other"
+  assert kind_of(false) == :bool
+  assert kind_of(0) == :int
+  assert kind_of(-2.5) == :float
+  assert kind_of("") == :text
+  assert kind_of({}) == :map
+  assert kind_of(["a"]) == :other
+  assert kind_of(nil) == :other
+end
+
+@doc """
+dotted: a path of a plain record as the dotted key a refusal names it by.
+
+    dotted(%w[flags shout]) #=> "flags.shout"
+"""
 def dotted(path)
   join(path, ".")
+end
+
+test "dotted joins a path with dots, one step alone"
+  assert dotted(%w[a b c]) == "a.b.c"
+  assert dotted(["port"]) == "port"
+  assert dotted([]) == ""
 end
 
 @doc """
@@ -203,6 +239,11 @@ def scalar(t, text)
   end
 end
 
+@doc """
+file_tier: a config file laid over a plain record of defaults: the record with each good value set, groups walked, and a refusal for each key the defaults lack and each value of another kind.
+
+    file_tier({"port" => 80}, {"port" => 81}, []) #=> [{"port" => 81}, []]
+"""
 def file_tier(defaults, doc, path)
   reduce(
     fn(acc, e)
@@ -263,6 +304,22 @@ def file_tier(defaults, doc, path)
   )
 end
 
+test "file_tier sets good values, walks groups, and refuses an unknown key and a wrong kind each alone"
+  d = {"port" => 80, "g" => {"on" => false, "rate" => 1.5}}
+  good = file_tier(d, {"g" => {"on" => true, "rate" => 2}}, [])
+  assert first(good) == {"port" => 80, "g" => {"on" => true, "rate" => 2.0}}
+  assert second(good) == []
+  bad = file_tier(d, {"prot" => 1, "g" => {"on" => "yes"}, "port" => 81}, [])
+  assert first(bad) == {"port" => 81, "g" => {"on" => false, "rate" => 1.5}}
+  assert map(first, second(bad)) == %i[wrong_type unknown_key]
+  assert contains?(second(second(bad)[0]), "g.on must be bool, got text")
+end
+
+@doc """
+env_tier: the environment laid over a plain record: each setting whose env_name the lookup answers is read as its default's kind, and text that does not read is refused for that name alone.
+
+    first(env_tier("app", {"port" => 80}, env_of({"APP_PORT" => "81"}), [])) #=> {"port" => 81}
+"""
 def env_tier(app, defaults, lookup, path)
   reduce(
     fn(acc, e)
@@ -306,6 +363,20 @@ def env_tier(app, defaults, lookup, path)
   )
 end
 
+test "env_tier reads nested names, leaves unset ones, and refuses text that does not read"
+  d = {"port" => 80, "g" => {"on" => false}, "name" => "x"}
+  got = env_tier(
+    "app",
+    d,
+    env_of({"APP_G__ON" => "yes", "APP_PORT" => "eighty"}),
+    []
+  )
+  assert first(got) == {"port" => 80, "g" => {"on" => true}, "name" => "x"}
+  assert map(first, second(got)) == [:wrong_type]
+  assert second(first(second(got))) == "APP_PORT=eighty is not a int (port)"
+  assert env_tier("app", d, no_env, []) == [d, []]
+end
+
 @doc """
 leaf_paths: the path of every setting of a plain record of defaults, groups walked.
 
@@ -325,6 +396,11 @@ def leaf_paths(record, path)
   )
 end
 
+@doc """
+resolve: a plain record of defaults settled through a config file's document and then the environment, raising every refusal at once as one error of the first refusal's kind, and :bad_option when two settings share an environment name.
+
+    resolve("app", {"port" => 80}, {"port" => 81}, env_of({"APP_PORT" => "82"})) #=> {"port" => 82}
+"""
 def resolve(app, defaults, doc, lookup)
   clashes = env_clashes(
     env_prefix(app),
@@ -350,7 +426,9 @@ def resolve(app, defaults, doc, lookup)
 end
 
 @doc """
-file: where the config file of an app tier lives.
+file: where the config file of an app tier lives: :explicit is <APP>_CONFIG, :xdg and :home the app's yaml under XDG_CONFIG_HOME and ~/.config, nil when the variable is unset; another tier raises :unknown_tier.
+
+    file("zz-no-such-app", :explicit) #=> nil
 """
 def file(app, tier)
   if tier == :explicit
@@ -374,6 +452,11 @@ def file(app, tier)
   end
 end
 
+@doc """
+discovered_path: the config file an app reads: the first of its explicit, XDG and home files that exists, nil when none does.
+
+    discovered_path("zz-no-such-app") #=> nil
+"""
 def discovered_path(app)
   find(
     map((t) -> file(app, t), %i[explicit xdg home]),
@@ -381,6 +464,11 @@ def discovered_path(app)
   )
 end
 
+@doc """
+prescribed: the JSON settings of the file at path, the defaults an app is prescribed; a nil path raises :no_defaults naming the app's <APP>_DEFAULTS.
+
+    caught(() -> prescribed("zz-app", nil)).kind #=> :no_defaults
+"""
 def prescribed(app, path)
   if path.nil?
     raise(
@@ -392,16 +480,28 @@ def prescribed(app, path)
 end
 
 @doc """
-defaults: the built-in default record of an app.
+defaults: the built-in default record of an app: the prescribed file its <APP>_DEFAULTS names, raising :no_defaults when unset.
+
+    caught(() -> defaults("zz-unset-app")).kind #=> :no_defaults
 """
 def defaults(app)
   prescribed(app, getenv(locator(app, :defaults)))
 end
 
+@doc """
+formats: the config file formats by the name <APP>_CONFIG_FORMAT or opts[:format] gives them.
+
+    formats["json"] #=> :json
+"""
 def formats()
   {"yaml" => :yaml, "json" => :json}
 end
 
+@doc """
+file_format: the format an app's config file is read in: opts[:format], else <APP>_CONFIG_FORMAT, else yaml; a name not in formats raises :bad_option.
+
+    file_format("zz-no-such-app", {format: "json"}) #=> :json
+"""
 def file_format(app, opts)
   chosen = if opts.nil? or opts[:format].nil?
     getenv(locator(app, :config_format))
@@ -422,12 +522,21 @@ def file_format(app, opts)
   format
 end
 
+@doc """
+file_doc: the document a config file holds, parsed in its format.
+
+    p = path_join(temp_dir("settei-doc"), "app.json")
+    write_file(p, "{\"port\": 81}")
+    file_doc(p, :json) #=> {"port" => 81}
+"""
 def file_doc(path, format)
   deeta::parse(read_file(path), format)
 end
 
 @doc """
 read: resolve defaults, then file, then environment into one record. opts[:aliases] maps a setting's environment name to the older names that still set it, a list tried in order or one name as text, as aliased reads it and aliases_of renders it.
+
+    read("zz-no-such-app", {"port" => 80}) #=> {"port" => 80}
 """
 def read(app, defaults, opts?)
   path = discovered_path(app)
@@ -472,8 +581,31 @@ def aliased(lookup, aliases)
   end
 end
 
+@doc """
+load: an app's settings read over its prescribed defaults, the defaults <APP>_DEFAULTS names; opts as read takes them.
+
+    caught(() -> load("zz-unset-app")).kind #=> :no_defaults
+"""
 def load(app, opts?)
   read(app, defaults(app), opts)
+end
+
+test "read settles defaults with no file and no environment, with or without opts, and load needs prescribed defaults"
+  d = {"port" => 80, "g" => {"on" => false}}
+  assert read("zz-no-such-app", d) == d
+  assert read(
+    "zz-no-such-app",
+    d,
+    {format: :json, aliases: {"ZZ_NO_SUCH_APP_PORT" => "ZZ_NO_SUCH_APP_OLD"}}
+  ) == d
+  assert raises?(:bad_option, () -> read("zz-no-such-app", {"config" => 1}))
+  assert raises?(:no_defaults, () -> load("zz-unset-app"))
+  assert raises?(:no_defaults, () -> load("zz-unset-app", {format: :json}))
+end
+
+test "formats names yaml and json and nothing else"
+  assert formats == {"yaml" => :yaml, "json" => :json}
+  assert formats["toml"].nil?
 end
 
 @doc """
@@ -498,6 +630,11 @@ def merge(a, b)
   )
 end
 
+@doc """
+lookup_path: the value at a path of keys in a record, nil when a step is absent or not a record.
+
+    lookup_path({"a" => {"b" => 1}}, %w[a b]) #=> 1
+"""
 def lookup_path(config, parts)
   reduce(
     fn(acc, k)
@@ -513,7 +650,9 @@ def lookup_path(config, parts)
 end
 
 @doc """
-has?: whether a setting is defined.
+has?: whether a setting is defined, by dotted path.
+
+    has?({"net" => {"port" => 80}}, "net.port") #=> true
 """
 def has?(config, path)
   lookup_path(config, split(path, ".")) != nil
@@ -521,6 +660,8 @@ end
 
 @doc """
 need: one setting by dotted path, raising not_found.
+
+    need({"net" => {"port" => 80}}, "net.port") #=> 80
 """
 def need(config, path)
   v = lookup_path(config, split(path, "."))
@@ -530,14 +671,29 @@ def need(config, path)
   v
 end
 
+@doc """
+serving?: whether this process runs as a blue service, the one BLUE_SERVICE names.
+
+    boolean?(serving?) #=> true
+"""
 def serving?()
   getenv("BLUE_SERVICE") != nil
 end
 
+@doc """
+current: the settings of the service BLUE_SERVICE names, loaded over its prescribed defaults; outside a service it raises naming BLUE_SERVICE.
+
+    contains?(caught(() -> current).message, "BLUE_SERVICE") #=> true
+"""
 def current()
   load(env_required("BLUE_SERVICE"))
 end
 
+@doc """
+flag: a declared flag of a settings record, true only when it is true; an undeclared flag raises :unknown_flag rather than read as off.
+
+    flag({"flags" => {"shout" => true}}, "shout") #=> true
+"""
 def flag(settings, name)
   flags = settings["flags"]
   v = if flags.nil?
@@ -551,6 +707,11 @@ def flag(settings, name)
   v == true
 end
 
+@doc """
+setting: a declared setting of a settings record by name; an undeclared one raises :unknown_setting.
+
+    setting({"greeting" => "oi"}, "greeting") #=> "oi"
+"""
 def setting(settings, name)
   v = get(settings, name)
   if v.nil?
@@ -566,6 +727,11 @@ no_env: The environment that sets nothing: every name reads nil, so a settle or 
 """
 no_env = constantly(nil)
 
+@doc """
+env_of: an environment made of pairs, a lookup from a name to its text, nil for a name the pairs lack.
+
+    env_of({"APP_PORT" => "81"})("APP_PORT") #=> "81"
+"""
 def env_of(pairs)
   (name) -> get(pairs, name)
 end
@@ -729,6 +895,41 @@ def knob_whys(k)
   )
 end
 
+test "the knob types, the layers and the annotation table judge a knob's annotations"
+  assert knob_types == %i[bool int float text]
+  assert layers == %i[file env flag]
+  bound = number_check
+  assert bound(2.5).nil?
+  assert bound("x") == "x is not a number"
+  assert kousei::record_whys(annotation_table, {min: 0, unit: "s"}) == []
+  assert kousei::record_whys(annotation_table, {set_by: [:cli]}) != []
+  assert member?(:computed, map((f) -> f[:key], annotation_table))
+end
+
+test "fits? takes a whole number for a float and refuses NaN, and range_text and why_not say the bounds"
+  assert fits?(:int, 2) and fits?(:float, 2) and not fits?(:int, 2.0)
+  assert not fits?(:bool, "true")
+  assert fits?(:map, {})
+  assert range_text(knob(5, {min: 1, max: 9})) == "1..9"
+  assert range_text(knob(5, {max: 9})) == "9 or less"
+  assert range_text(knob(5)) == "any int"
+  assert why_not(knob(5, {min: 1, max: 9}), 10) == "must be in 1..9, got 10"
+  assert why_not(knob(5, {max: 9}), 10) == "must be 9 or less, got 10"
+  assert why_not(knob(5), "5") == "must be int, got 5"
+  assert why_not(knob("a", {choices: %w[a b]}), "c") ==
+    "must be one of a, b, got c"
+  assert why_not(knob("a", {choices: %w[a b]}), "b").nil?
+end
+
+test "knob_whys names every disagreement of a knob's annotations, and none for a sound knob"
+  assert knob_whys({type: :int, min: 9, max: 1, choices: nil, default: 5}) ==
+    ["min 9 is above max 1", "the default must be in 9..1, got 5"]
+  assert knob_whys(
+    {type: :int, min: nil, max: nil, choices: [1, "b"], default: 1}
+  ) == ["choice b is not int"]
+  assert knob_whys({type: :int, min: 0, max: 9, choices: nil, default: 5}) == []
+end
+
 @doc """
 knob: one setting of a core model: its default and its annotations (type, doc, min, max, choices, unit, secret, since, deprecated, set_by). The type is the default's unless type: names it; set_by lists the layers that may set it, every layer when absent. A bad annotation raises :bad_option, naming it, and so does an empty text default: a setting unset until a layer sets it has no default, so every state of a setting lives in its knob and the table says unset.
 
@@ -816,6 +1017,14 @@ def knobs(model, path?)
     end
   end
   rows
+end
+
+test "knobs given a path lists rows under it without judging names, and alone refuses a clash"
+  rows = knobs({config: knob(1)}, [:g])
+  assert map((r) -> r[:path], rows) == [%i[g config]]
+  assert raises?(:bad_option, () -> knobs({config: knob(1)}))
+  assert map((r) -> r[:path], knobs({a: knob(1), g: {b: knob(2)}})) ==
+    [[:a], %i[g b]]
 end
 
 @doc """
@@ -951,6 +1160,13 @@ def fault(key, layer, refused)
   {key:, layer:, kind: first(refused), why: second(refused)}
 end
 
+test "text_get finds a key as text, and fault scopes a refusal to its key and layer"
+  assert text_get({"port" => 1}, :port) == 1
+  assert text_get({port: 1}, "prot").nil?
+  assert fault("net.port", :file, refusal(:out_of_range, "too big")) ==
+    {key: "net.port", layer: :file, kind: :out_of_range, why: "too big"}
+end
+
 @doc """
 strays: a fault for each key of a config file the model lacks, and for a group given as a plain value.
 
@@ -1001,6 +1217,16 @@ def strays(model, doc, path)
   )
 end
 
+test "strays refuses an unknown key and a plain value given for a group, and passes a known knob"
+  m = {port: knob(1), net: {mode: knob("a")}}
+  assert strays(m, {"port" => 2, "net" => {"mode" => "b"}}, []) == []
+  got = strays(m, {"net" => 5, "prot" => 1}, [])
+  assert map((f) -> [f[:key], f[:kind]], got) ==
+    [["net", :wrong_type], ["prot", :unknown_key]]
+  assert map((f) -> f[:kind], strays(m, {"net" => {"x" => 1}}, [])) ==
+    [:unknown_key]
+end
+
 @doc """
 offer_of: what one layer offers for one knob, the value and where it came from, or nil when the layer says nothing.
 
@@ -1031,6 +1257,17 @@ def offer_of(app, layer, p, k, doc, lookup, given)
       {value: v, from: flag_word(p)}
     end
   end
+end
+
+test "offer_of answers each layer's offer, text that does not read as given, and nil when silent"
+  k = knob(1)
+  assert offer_of("app", :file, [:p], k, {"p" => 3}, no_env, {}) ==
+    {value: 3, from: "the file"}
+  assert offer_of("app", :env, [:p], k, nil, env_of({"APP_P" => "x"}), {}) ==
+    {value: "x", from: "APP_P"}
+  assert offer_of("app", :flag, [:p], k, nil, no_env, {"p" => 4}) ==
+    {value: 4, from: "--p"}
+  assert offer_of("app", :env, [:p], k, nil, no_env, {}).nil?
 end
 
 @doc """
@@ -1138,6 +1375,19 @@ def settle_knob(app, acc, row, doc, lookup, given)
   )
 end
 
+test "settle_knob sets a legal offer, refuses a bad one keeping the value below, and refuses a layer outside set_by"
+  base = {config: {p: 1}, sources: {}, refusals: [], notices: []}
+  row = {path: [:p], knob: knob(1, {min: 0, set_by: %i[file env]})}
+  good = settle_knob("a", base, row, {"p" => 5}, no_env, {})
+  assert good[:config] == {p: 5} and good[:sources] == {"p" => :file}
+  bad = settle_knob("a", base, row, {"p" => 5}, env_of({"A_P" => "-1"}), {})
+  assert bad[:config] == {p: 5}
+  assert map((f) -> f[:kind], bad[:refusals]) == [:out_of_range]
+  flagged = settle_knob("a", base, row, nil, no_env, {"p" => 2})
+  assert map((f) -> f[:kind], flagged[:refusals]) == [:not_settable]
+  assert flagged[:config] == {p: 1}
+end
+
 @doc """
 shown_value: a knob's value as explain, docs and refusals print it: <secret> for a secret, unset for nil.
 
@@ -1151,6 +1401,12 @@ def shown_value(k, v)
   else
     to_s(v)
   end
+end
+
+test "shown_value hides a secret and says unset for nil"
+  assert shown_value(knob(1), 2) == "2"
+  assert shown_value(knob(nil, {type: :int}), nil) == "unset"
+  assert shown_value(knob(nil, {type: :text, secret: true}), nil) == "<secret>"
 end
 
 @doc """
@@ -1393,6 +1649,14 @@ def env_names(app, r)
   map((n) -> env_name(app, first(n)), name_rows(r))
 end
 
+test "flag_word, flag_key and flag_kind spell a knob's flag"
+  assert flag_word([:dry_run]) == "--dry-run"
+  assert flag_word(%i[net port]) == "--net-port"
+  assert flag_key([:port]) == :port
+  assert flag_key(%i[a b c]) == "a_b_c"
+  assert map(flag_kind, [knob(1), knob(1.5), knob("x")]) == %i[int float text]
+end
+
 @doc """
 explain_flag: the --explain KEY flag every program with a core model has.
 
@@ -1405,6 +1669,12 @@ def explain_flag()
     value: "KEY",
     about: "show one setting: its value, the layer it came from, its default and its range"
   }
+end
+
+test "explain_flag is a text flag with no default"
+  assert explain_flag[:kind] == :text
+  assert explain_flag[:default].nil?
+  assert contains?(explain_flag[:about], "its range")
 end
 
 @doc """
@@ -1474,6 +1744,21 @@ def knob_flags(model, below)
   )
 end
 
+test "knob_flags types, floors and defaults each flag, hides a secret's default, and leaves a flag out where set_by does"
+  m = {
+    port: knob(80, {min: 1, doc: "the port"}),
+    token: knob("t", {secret: true}),
+    file_only: knob(1, {set_by: [:file]})
+  }
+  f = knob_flags(m, defaults_of(m))
+  assert f[:port][:default] == 80 and f[:port][:min] == 1
+  assert f[:port][:kind] == :int and f[:port][:about] == "the port"
+  assert f[:port][:read]("0x10") == 16
+  assert f[:token][:default].nil?
+  assert f[:file_only].nil?
+  assert knob_flags(m, :unset)[:port][:default].nil?
+end
+
 @doc """
 spec_with: a frame with its knob flags and --explain added, refusing a frame flag whose text the model already renders, or --explain, compared as the command line spells it.
 
@@ -1497,6 +1782,37 @@ def spec_with(model, frame, below)
     )
   end
   assoc(frame, :flags, assoc(merge(own, rendered), :explain, explain_flag))
+end
+
+test "spec_with adds the knob flags and --explain to a frame and refuses a frame flag the model renders"
+  spec = spec_with(
+    {port: knob(80)},
+    {name: "x", flags: {v: {default: false, kind: :switch}}},
+    defaults_of({port: knob(80)})
+  )
+  assert spec[:flags][:port][:default] == 80
+  assert spec[:flags][:explain] == explain_flag
+  assert spec[:flags][:v][:kind] == :switch
+  assert raises?(
+    :bad_option,
+    fn()
+      spec_with(
+        {port: knob(80)},
+        {name: "x", flags: {port: {default: 1, kind: :int}}},
+        :unset
+      )
+    end
+  )
+  assert raises?(
+    :bad_option,
+    fn()
+      spec_with(
+        {},
+        {name: "x", flags: {explain: {default: nil, kind: :text}}},
+        :unset
+      )
+    end
+  )
 end
 
 @doc """
@@ -1550,6 +1866,17 @@ def explain_of(args)
   end
 end
 
+test "given_flags keeps the knob flags a line set by dotted key, and explain_of finds --explain in both spellings"
+  m = {port: knob(80), net: {mode: knob("a")}}
+  assert given_flags(m, {port: 9, "net_mode" => "b", help: false}) ==
+    {"port" => 9, "net.mode" => "b"}
+  assert given_flags(m, {help: true}) == {}
+  assert explain_of(["--explain=port"]) == {key: "port", rest: []}
+  assert explain_of(["--explain"]) == {key: nil, rest: ["--explain"]}
+  assert explain_of(["go"]).nil?
+  assert explain_of(%w[-- --explain port]).nil?
+end
+
 @doc """
 source_text: the layer a value came from as explain says it: the env name or the flag when one set it.
 
@@ -1563,6 +1890,13 @@ def source_text(app, r, layer)
   else
     to_s(layer)
   end
+end
+
+test "source_text says the env name or the flag that set a value, and the layer otherwise"
+  r = {path: %i[net port]}
+  assert source_text("app", r, :env) == "env APP_NET__PORT"
+  assert source_text("app", r, :flag) == "flag --net-port"
+  assert source_text("app", r, :default) == "default"
 end
 
 @doc """
@@ -1670,6 +2004,23 @@ def run_opts(model, _frame, parsed, config)
     knobs(model)
   )
   reduce((acc, e) -> assoc(acc, first(e), second(e)), bare, map_entries(config))
+end
+
+test "usage refuses with exit 64 naming the fault and help, quietly_given parses or answers none, and run_opts lays the config over the line"
+  u = usage({name: "x"}, {name: "x"}, "bad flag")
+  assert u[:kind] == :usage and u[:status] == 64
+  assert contains?(u[:text], "x: bad flag")
+  assert contains?(u[:text], "try x --help")
+  m = {port: knob(80)}
+  assert quietly_given(m, {name: "x"}, %w[--port 9]) == {"port" => 9}
+  assert quietly_given(m, {name: "x"}, ["--nope"]) == {}
+  assert run_opts(
+    m,
+    {name: "x"},
+    {port: 9, explain: "port", v: true},
+    {port: 9}
+  ) == {v: true, port: 9}
+  assert run_opts(m, {name: "x"}, {}, {port: 80}) == {port: 80}
 end
 
 @doc """
@@ -1928,6 +2279,10 @@ end
 
 test "an undeclared flag or setting is refused, not read as off"
   r = {"flags" => {"shout" => true}}
+  assert raises?(:unknown_flag, () -> flag(r, "whisper"))
+  assert raises?(:unknown_flag, () -> flag({}, "shout"))
+  assert raises?(:unknown_setting, () -> setting(r, "nope"))
+  assert flag({"flags" => {"quiet" => "yes"}}, "quiet") == false
   assert flag(r, "shout") == true
   assert error?(
     begin
@@ -1954,8 +2309,22 @@ test "merge lets b win and is deep for maps"
   assert merge({}, {}) == {}
 end
 
+test "lookup_path walks keys and answers nil past a value that is not a record"
+  c = {"port" => 80, "flags" => {"shout" => false}}
+  assert lookup_path(c, ["port"]) == 80
+  assert lookup_path(c, %w[flags shout]) == false
+  assert lookup_path(c, %w[port x]).nil?
+  assert lookup_path(c, ["nope"]).nil?
+end
+
+test "serving? is false outside a service, and current then raises naming BLUE_SERVICE"
+  assert serving? == false
+  assert contains?(caught(() -> current).message, "BLUE_SERVICE is not set")
+end
+
 test "has? and need read a dotted path and need raises not_found"
   c = {"port" => 80, "flags" => {"shout" => false}}
+  assert raises?(:not_found, () -> need(c, "nope"))
   assert has?(c, "port") == true
   assert has?(c, "flags.shout") == true
   assert has?(c, "flags.whisper") == false
@@ -1971,6 +2340,10 @@ test "has? and need read a dotted path and need raises not_found"
   ) == true
 end
 
+test "discovered_path is nil for an app with no config file on this host"
+  assert discovered_path("zz-no-such-app").nil?
+end
+
 test "file refuses an unknown tier and the explicit tier is nil when unset"
   assert file("zz-no-such-app", :explicit).nil?
   assert contains?(
@@ -1981,8 +2354,15 @@ test "file refuses an unknown tier and the explicit tier is nil when unset"
     end,
     "nope is not a tier"
   ) == true
+  assert raises?(:unknown_tier, () -> file("x", :nope))
+  assert not raises?(:unknown_tier, () -> file("x", :home))
 end
 
+@doc """
+defaults_dir: a fresh directory under the run's temp dir for the files of prescribed defaults a test writes.
+
+    is_dir?(defaults_dir) #=> true
+"""
 def defaults_dir()
   dir = path_join(temp_dir("settei-defs"), "settei-defs")
   mkdir_p(dir)
@@ -2003,6 +2383,7 @@ test "prescribed reads the file as JSON settings"
 end
 
 test "prescribed raises no_defaults, naming the app's variable, when there is no path"
+  assert raises?(:no_defaults, () -> prescribed("zz-app", nil))
   r = begin
     prescribed("zz-app", nil)
   rescue e
@@ -2773,6 +3154,15 @@ def table_head()
   )
 end
 
+test "code_cell puts text in code type and leaves nothing empty, and about_cell says a deprecation"
+  assert code_cell("APP_PORT") == "`APP_PORT`"
+  assert code_cell("") == ""
+  assert code_cell(nil) == ""
+  assert about_cell(knob(1, {doc: "n"})) == "n"
+  assert about_cell(knob(1, {doc: "n", deprecated: "use m"})) ==
+    "n. Deprecated: use m."
+end
+
 @doc """
 code_cell: a table cell in code type, empty for nothing.
 
@@ -2934,6 +3324,22 @@ def reads(forms, param)
       )
     )
   )
+end
+
+test "frame_keys holds every positional and frame flag, a command's own among them"
+  frame = {
+    name: "x",
+    flags: {verbose: {default: false, kind: :switch}},
+    commands: [
+      {
+        name: "go",
+        positional: [{name: :target}],
+        flags: {fast: {default: false, kind: :switch}}
+      }
+    ]
+  }
+  assert frame_keys(frame) == %w[command help target verbose fast]
+  assert frame_keys({name: "x"}) == %w[command help]
 end
 
 @doc """
@@ -4200,7 +4606,28 @@ test "reload takes the flags given, and form_run starts at the line it is told"
   assert form_run(f, (i) -> lines[i], (_t) -> nil, 1) == {p: 2}
 end
 
+@doc """
+running: a blue program's live config between ticks: the app, its model, how it reads its config, the settled record, the settled live switch and the machine.
+
+    running("app", {}, () -> nil, {config: {}}, {config: {}}, nil).app #=> "app"
+"""
 record running(app, model, read, settled, switch, machine)
+
+test "a running record holds what start built and gives each part back"
+  r = running(
+    "app",
+    {p: knob(1)},
+    () -> nil,
+    {config: {p: 1}},
+    {config: {}},
+    nil
+  )
+  assert r.app == "app"
+  assert running_config(r) == {p: 1}
+  assert running_settled(r) == {config: {p: 1}}
+  assert running_switch(r) == {config: {}}
+  assert running_machine(r).nil?
+end
 
 @doc """
 reload_rules: the rules a settei core model implies: a secret knob is secret, an immutable knob reloads only with the process; extra rules follow and win a tie.
@@ -4254,6 +4681,8 @@ end
 
 @doc """
 host_read: where an app's config comes from on this host: its discovered config file and the environment.
+
+    host_read("zz-no-such-app")()[:doc] #=> nil
 """
 def host_read(app)
   fn()
@@ -4299,6 +4728,15 @@ def split_doc(doc)
   end
 end
 
+test "switch_model is live.enabled, true and immutable, and split_doc takes the switch out of the program's file"
+  assert defaults_of(switch_model) == {live: {enabled: true}}
+  assert knobs(switch_model)[0][:knob][:immutable]
+  assert split_doc(nil) == {app: nil, switch: nil}
+  assert split_doc({"p" => 1}) == {app: {"p" => 1}, switch: nil}
+  assert split_doc({"live" => {"enabled" => false}}) ==
+    {app: {}, switch: {"live" => {"enabled" => false}}}
+end
+
 @doc """
 live_on?: whether live is on for an app: not when `<APP>_LIVE` is off, nor when the switch's live.enabled settles false.
 
@@ -4336,6 +4774,8 @@ end
 
 @doc """
 running_settled: the settled record the program reads now, as settle and reload answer it.
+
+    running_settled(start("app", {p: knob(1)}, {read: () -> {doc: nil, lookup: no_env}}))[:sources] #=> {"p" => :default}
 """
 def running_settled(r)
   r.settled
@@ -4343,6 +4783,8 @@ end
 
 @doc """
 running_config: the config the program reads now.
+
+    running_config(start("app", {p: knob(1)}, {read: () -> {doc: nil, lookup: no_env}})) #=> {p: 1}
 """
 def running_config(r)
   r.settled[:config]
@@ -4350,6 +4792,8 @@ end
 
 @doc """
 running_machine: the machine a live config runs.
+
+    settei::live::live_generation(running_machine(start("app", {p: knob(1)}, {read: () -> {doc: nil, lookup: no_env}}))) #=> 0
 """
 def running_machine(r)
   r.machine
@@ -4357,6 +4801,8 @@ end
 
 @doc """
 running_switch: the live switch as last settled: a change to it after start is refused alone, as an immutable knob's is.
+
+    running_switch(start("app", {p: knob(1)}, {read: () -> {doc: nil, lookup: no_env}}))[:config] #=> {live: {enabled: true}}
 """
 def running_switch(r)
   r.switch
@@ -4364,6 +4810,8 @@ end
 
 @doc """
 tick: one turn of a blue program's loop: settle the app's config again (reload: an immutable knob keeps its value and its change is refused alone) and, when it moved, run the transaction. {running:, outcome:, changes:}: changes are reload's audit lines; a refused transaction keeps the last good config.
+
+    settei::live::outcome_kind(tick(start("app", {p: knob(1)}, {read: () -> {doc: nil, lookup: no_env}}))[:outcome]) #=> "unchanged"
 """
 def tick(r, at?)
   src = (r.read)()
@@ -4404,15 +4852,39 @@ def tick(r, at?)
   end
 end
 
+@doc """
+source_of: a read of a config file's document and an environment made of pairs, as start takes it in a test.
+
+    source_of(nil, {"APP_P" => "2"})()[:lookup]("APP_P") #=> "2"
+"""
 def source_of(doc, pairs)
   () -> {doc:, lookup: env_of(pairs)}
 end
 
+@doc """
+live_case: the config file the live contract settles, a stray key among its settings, with the environment pairs of one case.
+
+    live_case({})[:doc]["retries"] #=> 5
+"""
 def live_case(pairs)
   {
     doc: json_read("{\"net\":{\"mode\":\"safe\"},\"retries\":5,\"prot\":1}"),
     pairs:
   }
+end
+
+test "start reads the host when no read is given, tick stamps the time when none is given, and reload_rules appends extra rules"
+  r = start("zz-no-such-app", {p: knob(1)})
+  assert running_config(r) == {p: 1}
+  assert settei::live::outcome_kind(tick(r)[:outcome]) == "unchanged"
+  moved = tick(assoc(r, :read, source_of(nil, {"ZZ_NO_SUCH_APP_P" => "2"})))
+  assert running_config(moved[:running]) == {p: 2}
+  assert settei::live::outcome_kind(moved[:outcome]) == "committed"
+  extra = settei::live::rule("p", :rebind, {component: "listener"})
+  rules = reload_rules({a: knob(1, {immutable: true})}, [extra])
+  assert map((x) -> [x[:prefix], x[:class]], rules) ==
+    [["a", :process], ["p", :rebind]]
+  assert reload_rules({p: knob(1)}, []) == []
 end
 
 test "with live off and no reducers, start and tick answer exactly what settle and reload answer", {
