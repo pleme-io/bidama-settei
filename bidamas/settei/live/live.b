@@ -1055,6 +1055,12 @@ def registered(c, handle)
   )
 end
 
+@doc """
+mismatch names one expectation a conformance case missed: nothing when want equals got, else one problem line.
+
+    mismatch("c1", "stage", "commit", "commit") #=> []
+    mismatch("c1", "stage", "commit", "check") #=> ["c1: stage: want commit, got check"]
+"""
 def mismatch(tag, what, want, got)
   if want == got
     []

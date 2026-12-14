@@ -1273,34 +1273,26 @@ def signed_action(spec, keys)
   end
 end
 
-def mismatch(tag, what, want, got)
-  if want == got
-    []
-  else
-    ["#{tag}: #{what}: want #{to_s(want)}, got #{to_s(got)}"]
-  end
-end
-
 def receipt_problems(tag, e, r, g)
   append(
     append(
       if e["kind"].nil?
         []
       else
-        mismatch(tag, "kind (#{r.reason})", e["kind"], r.kind)
+        settei::live::mismatch(tag, "kind (#{r.reason})", e["kind"], r.kind)
       end,
-      mismatch(tag, "gate (#{r.reason})", e["gate"], r.gate)
+      settei::live::mismatch(tag, "gate (#{r.reason})", e["gate"], r.gate)
     ),
     append(
       if e["generation"].nil?
         []
       else
-        mismatch(tag, "generation", e["generation"], g)
+        settei::live::mismatch(tag, "generation", e["generation"], g)
       end,
       if e["page"].nil?
         []
       else
-        mismatch(tag, "page", e["page"], r.page)
+        settei::live::mismatch(tag, "page", e["page"], r.page)
       end
     )
   )
@@ -1310,7 +1302,9 @@ def fields_problems(tag, want, c)
   live = c.machine.current.snapshot
   flat_map(
     map_entries(want or {}),
-    (kv) -> mismatch(tag, "field #{kv[0]}", kv[1], get(live, kv[0]))
+    fn(kv)
+      settei::live::mismatch(tag, "field #{kv[0]}", kv[1], get(live, kv[0]))
+    end
   )
 end
 
@@ -1327,7 +1321,7 @@ def step_run(c, step, keys, tag)
         if e["cause"].nil?
           []
         else
-          mismatch(tag, "cause", e["cause"], cause)
+          settei::live::mismatch(tag, "cause", e["cause"], cause)
         end
       )
     }
@@ -1341,23 +1335,36 @@ def step_run(c, step, keys, tag)
     {
       controller: n,
       problems: append(
-        mismatch(
+        settei::live::mismatch(
           tag,
           "file outcome",
           e["outcome"],
           settei::live::outcome_kind(t[:outcome])
         ),
-        mismatch(tag, "file generation", e["generation"], generation(n))
+        settei::live::mismatch(
+          tag,
+          "file generation",
+          e["generation"],
+          generation(n)
+        )
       )
     }
   elsif step["observe"] != nil
     res = observe(c, step["observe"]["control"], step["observe"]["ok"])
     if e["error"] == true
-      {controller: c, problems: mismatch(tag, "observe fails", false, ok?(res))}
+      {
+        controller: c,
+        problems: settei::live::mismatch(tag, "observe fails", false, ok?(res))
+      }
     elsif ok?(res)
       {
         controller: value(res)[:controller],
-        problems: mismatch(tag, "samples", e["samples"], value(res)[:samples])
+        problems: settei::live::mismatch(
+          tag,
+          "samples",
+          e["samples"],
+          value(res)[:samples]
+        )
       }
     else
       {
@@ -1407,13 +1414,13 @@ def case_problems(c, keys)
   )
   ctl = built[:controller]
   reg = append(
-    mismatch(
+    settei::live::mismatch(
       name,
       "refusals",
       sorted_refusals(c["register"]["refusals"]),
       sorted_refusals(built[:refusals])
     ),
-    mismatch(
+    settei::live::mismatch(
       name,
       "agent writes",
       c["register"]["agent_writes"],
@@ -1444,7 +1451,7 @@ def case_problems(c, keys)
   receipts = if c["receipts"].nil?
     []
   else
-    mismatch(
+    settei::live::mismatch(
       name,
       "receipts",
       c["receipts"],
@@ -1470,8 +1477,8 @@ def case_problems(c, keys)
   else
     d = declaration(final)
     append(
-      mismatch(name, "declaration", c["declaration"], d),
-      mismatch(name, "gaps", c["gaps"], gaps(d))
+      settei::live::mismatch(name, "declaration", c["declaration"], d),
+      settei::live::mismatch(name, "gaps", c["gaps"], gaps(d))
     )
   end
   append(append(reg, run[:problems]), append(receipts, decl))
