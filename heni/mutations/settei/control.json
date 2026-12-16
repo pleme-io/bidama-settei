@@ -32,8 +32,8 @@
   {
     "name": "S5 a secret appears in a receipt",
     "file": "control.b",
-    "find": "\"<redacted>\"",
-    "replace": "to_s(v or \"\")"
+    "find": "    \"<redacted>\"\n  else",
+    "replace": "    to_s(v or \"\")\n  else"
   },
   {
     "name": "S5 the config kill key is ignored",
