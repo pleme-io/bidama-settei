@@ -746,11 +746,20 @@ def knob_types()
 end
 
 @doc """
-layers: the layers above the defaults, lowest first.
+layers: the layers above the defaults, lowest first. `:detected` offers a value only for a knob that declares `detect`, so a model with no such knob settles exactly as the layers a person sets.
 
-    layers #=> %i[file env flag]
+    layers #=> %i[detected file env flag]
 """
 def layers()
+  %i[detected file env flag]
+end
+
+@doc """
+default_set_by: the layers a person sets a value through, which every knob may be set by when its set_by names none.
+
+    default_set_by #=> %i[file env flag]
+"""
+def default_set_by()
   %i[file env flag]
 end
 
@@ -789,6 +798,10 @@ def annotation_table()
     kousei::field(:immutable, kousei::flag),
     kousei::field(
       :computed,
+      (v) -> kousei::verdict(procedure?(v), "#{v} is not a function")
+    ),
+    kousei::field(
+      :detect,
       (v) -> kousei::verdict(procedure?(v), "#{v} is not a function")
     )
   ]
@@ -890,14 +903,19 @@ def knob_whys(k)
       ),
       if k[:default] != nil and why_not(k, k[:default]) != nil
         "the default #{why_not(k, k[:default])}"
-      end
+      end,
+      kousei::verdict(
+        k[:detect].nil? or member?(:detected, k[:set_by]),
+        "a knob that detects its value is set by detected"
+      )
     ]
   )
 end
 
 test "the knob types, the layers and the annotation table judge a knob's annotations"
   assert knob_types == %i[bool int float text]
-  assert layers == %i[file env flag]
+  assert layers == %i[detected file env flag]
+  assert default_set_by == filter((l) -> l != :detected, layers)
   bound = number_check
   assert bound(2.5).nil?
   assert bound("x") == "x is not a number"
@@ -970,7 +988,7 @@ def knob(default, ann?)
     set_by: if a[:computed] != nil
       []
     else
-      a[:set_by] or layers
+      a[:set_by] or default_set_by
     end,
     renamed: a[:renamed] or [],
     required: a[:required] == true,
@@ -978,11 +996,168 @@ def knob(default, ann?)
     computed: a[:computed],
     value_name: a[:value_name]
   }
-  whys = knob_whys(k)
+  held_k = if a[:detect] != nil
+    assoc(k, :detect, a[:detect])
+  else
+    k
+  end
+  whys = knob_whys(held_k)
   if whys != []
     raise(:bad_option, "knob: #{join(whys, "; ")}")
   end
-  k
+  held_k
+end
+
+@doc """
+presence_group: the knob group a core model mounts to settle model presence (`settei::presence`) through the `:detected` layer, off by default: `enabled` turns the passive probes on; `socket`, `claude` and `claude_code_session` each hold their probe's switch and settings and a `state` only detection sets, `off` until it does. opts may name the probes' readers, `stat` and `read`, as `settei::presence::detect` takes them; the environment is the settle's own.
+
+    presence_group()[:claude][:state][:set_by] #=> [:detected]
+"""
+def presence_group(opts?)
+  readers = opts or {}
+  state = fn(host)
+    knob(
+      "off",
+      {
+        doc: "the #{host} host's model presence, which only detection sets",
+        choices: settei::presence::contract::PRESENCE_STATE,
+        set_by: [:detected],
+        detect: fn(below, lookup, at)
+          settei::presence::host_state(below, lookup, at, readers)
+        end
+      }
+    )
+  end
+  on = (what) -> knob(true, {doc: "probe for #{what}"})
+  {
+    enabled: knob(
+      false,
+      {
+        doc: "probe for model presence; off, nothing is probed and every state stays off"
+      }
+    ),
+    socket: {
+      enabled: on("the model socket"),
+      endpoint_env: knob(
+        nil,
+        {
+          type: :text,
+          doc: "the environment name whose value declares the socket"
+        }
+      ),
+      routes_file: knob(
+        nil,
+        {type: :text, doc: "the socket's routes file, read for its grades"}
+      ),
+      state: state("socket")
+    },
+    claude: {
+      enabled: on("the claude host"),
+      key_file: knob(
+        nil,
+        {
+          type: :text,
+          doc: "the key file whose existence and readability declare claude; never read"
+        }
+      ),
+      key_ref: knob(
+        nil,
+        {type: :text, doc: "the sops reference the key file is placed from"}
+      ),
+      via: knob(
+        "socket",
+        {choices: %w[socket direct], doc: "how claude is reached"}
+      ),
+      state: state("claude")
+    },
+    claude_code_session: {
+      enabled: on("a Claude Code parent session"),
+      state: state("claude-code-session")
+    }
+  }
+end
+
+test "a presence group left off settles every other knob exactly as the model without it, probing nothing"
+  asked = cell([])
+  env = fn(n)
+    cell_put(asked, append(cell_get(asked), [n]))
+    get({"APP_PORT" => "9", "CLAUDECODE" => "1"}, n)
+  end
+  plain = {port: knob(80, {min: 1}), mode: knob("a", {choices: %w[a b]})}
+  with = assoc(plain, :models, presence_group())
+  doc = {"mode" => "b"}
+  a = settle("app", plain, doc, env, {})
+  cell_put(asked, [])
+  b = settle("app", with, doc, env, {})
+  assert dissoc(b[:config], :models) == a[:config]
+  assert filter(
+    (e) -> not starts_with?(first(e), "models."),
+    map_entries(b[:sources])
+  ) == map_entries(a[:sources])
+  assert b[:refusals] == a[:refusals] and b[:notices] == a[:notices]
+  assert b[:config][:models][:claude_code_session][:state] == "off"
+  assert b[:sources]["models.claude.state"] == :default
+  assert not member?("CLAUDECODE", cell_get(asked))
+end
+
+test "a presence group switched on sets each host's state from detection, recorded as detected, and no other layer may set it"
+  canary = "planted-canary-not-a-key"
+  env = env_of(
+    {
+      "APP_MODELS__ENABLED" => "true",
+      "APP_MODELS__CLAUDE__KEY_FILE" => "/run/k",
+      "CLAUDECODE" => "1",
+      "ANTHROPIC_API_KEY" => canary
+    }
+  )
+  readers = {
+    stat: fn(p)
+      if p == "/run/k"
+        :readable
+      else
+        :absent
+      end
+    end,
+    read: (p) -> raise(:read, "#{p} was read")
+  }
+  m = {models: presence_group(readers)}
+  s = settle(
+    "app",
+    m,
+    {"models" => {"socket" => {"endpoint_env" => "SOCK"}}},
+    env,
+    {}
+  )
+  st = s[:config][:models]
+  assert [
+    st[:socket][:state],
+    st[:claude][:state],
+    st[:claude_code_session][:state]
+  ] == %w[absent declared declared]
+  assert s[:sources]["models.claude.state"] == :detected
+  assert s[:sources]["models.socket.endpoint_env"] == :file
+  assert s[:refusals] == []
+  assert not contains?(json_write(s), canary)
+  found = settei::presence::of(st, env, readers[:stat], readers[:read])
+  assert map((h) -> h["state"], found["hosts"]) == %w[absent declared declared]
+  assert settei::presence::gate(
+    {"needs" => ["claude"], "trust" => "declared"},
+    found
+  ) == "open"
+  pinned = settle(
+    "app",
+    m,
+    {"models" => {"claude" => {"state" => "reachable"}}},
+    env,
+    {"models.socket.state" => "reachable"}
+  )
+  assert map((f) -> [f[:key], f[:kind]], pinned[:refusals]) ==
+    [
+      ["models.claude.state", :not_settable],
+      ["models.socket.state", :not_settable]
+    ]
+  assert pinned[:config][:models][:claude][:state] == "declared"
+  assert raises?(:bad_option, () -> knob("off", {detect: (_c, _l, _p) -> "x"}))
 end
 
 @doc """
@@ -1228,12 +1403,19 @@ test "strays refuses an unknown key and a plain value given for a group, and pas
 end
 
 @doc """
-offer_of: what one layer offers for one knob, the value and where it came from, or nil when the layer says nothing.
+offer_of: what one layer offers for one knob, the value and where it came from, or nil when the layer says nothing. For `:detected` the doc is the record the other layers settled, which the knob's detect reads with the environment and its own path; a knob with no detect, or no record yet, is offered nothing.
 
     offer_of("app", :env, [:port], knob(1), nil, env_of({"APP_PORT" => "2"}), {}) #=> {value: 2, from: "APP_PORT"}
 """
 def offer_of(app, layer, p, k, doc, lookup, given)
-  if layer == :file
+  if layer == :detected
+    v = if k[:detect] != nil and doc != nil
+      k[:detect](doc, lookup, p)
+    end
+    if v != nil
+      {value: v, from: "detection"}
+    end
+  elsif layer == :file
     v = doc_at(doc, p)
     if v != nil
       {value: v, from: "the file"}
@@ -1268,6 +1450,14 @@ test "offer_of answers each layer's offer, text that does not read as given, and
   assert offer_of("app", :flag, [:p], k, nil, no_env, {"p" => 4}) ==
     {value: 4, from: "--p"}
   assert offer_of("app", :env, [:p], k, nil, no_env, {}).nil?
+  assert offer_of("app", :detected, [:p], k, {p: 1}, no_env, {"p" => 4}).nil?
+  seen = knob(
+    "off",
+    {set_by: [:detected], detect: (c, _l, at) -> "#{at}:#{c[:p]}"}
+  )
+  assert offer_of("app", :detected, [:q], seen, {p: 1}, no_env, {}) ==
+    {value: "[:q]:1", from: "detection"}
+  assert offer_of("app", :detected, [:q], seen, nil, no_env, {}).nil?
 end
 
 @doc """
@@ -1282,7 +1472,19 @@ def settle_knob(app, acc, row, doc, lookup, given)
   start = assoc(acc, :sources, assoc(acc[:sources], key, :default))
   reduce(
     fn(s, layer)
-      o = offer_of(app, layer, p, k, doc, lookup, given)
+      o = offer_of(
+        app,
+        layer,
+        p,
+        k,
+        if layer == :detected
+          s[:below]
+        else
+          doc
+        end,
+        lookup,
+        given
+      )
       named = if layer == :file
         ""
       else
@@ -1410,7 +1612,7 @@ test "shown_value hides a secret and says unset for nil"
 end
 
 @doc """
-settle: a core model resolved through its layers, defaults, then the file, then the environment, then flags, merged per key. A bad value is refused for its key alone (the key, the layer, the range, the value kept) and every other key still loads. Returns config, sources (dotted key to layer), refusals and notices.
+settle: a core model resolved through its layers, defaults, then detection (only for a knob that declares detect, read over the record the other layers settled), then the file, then the environment, then flags, merged per key. A bad value is refused for its key alone (the key, the layer, the range, the value kept) and every other key still loads. Returns config, sources (dotted key to layer), refusals and notices.
 
     settle("app", {port: knob(80, {min: 1})}, nil, no_env, {"port" => 0})[:config] #=> {port: 80}
 """
@@ -1439,12 +1641,25 @@ def settle(app, model, doc, lookup, given?)
   else
     assoc(base, :refusals, strays(model, moved[:doc], []))
   end
-  layered = reduce(
-    (acc, row) -> settle_knob(app, acc, row, moved[:doc], lookup, flags),
-    assoc(start, :notices, moved[:notices]),
-    rows
-  )
-  derived(app, model, layered)
+  through = fn(from)
+    reduce(
+      (acc, row) -> settle_knob(app, acc, row, moved[:doc], lookup, flags),
+      from,
+      rows
+    )
+  end
+  layered = through(assoc(start, :notices, moved[:notices]))
+  detected = if any?((r) -> r[:knob][:detect] != nil, rows)
+    dissoc(
+      through(
+        assoc(assoc(start, :notices, moved[:notices]), :below, layered[:config])
+      ),
+      :below
+    )
+  else
+    layered
+  end
+  derived(app, model, detected)
 end
 
 @doc """
@@ -2515,7 +2730,7 @@ def knob_schema(k)
         ["x-since", k[:since]],
         [
           "x-set-by",
-          if k[:set_by] != layers
+          if k[:set_by] != default_set_by
             map(to_s, k[:set_by])
           end
         ]
@@ -2839,7 +3054,7 @@ def law_case(app, model, r, layer, v)
 end
 
 @doc """
-bounds_law: the property every knob's bounds promise, checked on every layer that may set it: each inside sample loads as given, each outside sample is refused for its key and the default stands. Returns each broken case; a test asserts none.
+bounds_law: the property every knob's bounds promise, checked on every layer a person sets that may set it: each inside sample loads as given, each outside sample is refused for its key and the default stands. Returns each broken case; a test asserts none.
 
     bounds_law("app", {p: knob(1, {min: 0})}) #=> []
 """
@@ -2860,7 +3075,7 @@ def bounds_law(app, model)
           )
         end,
         [],
-        filter((l) -> settable_by?(k, l), layers)
+        filter((l) -> settable_by?(k, l), default_set_by)
       )
       append(
         acc,

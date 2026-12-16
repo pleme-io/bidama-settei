@@ -1,4 +1,4 @@
-package("settei", "0.1.1")
+package("settei", "0.1.2")
 tier(:system)
 needs("deeta", "^0.1")
 needs("jisho", "^0.1")

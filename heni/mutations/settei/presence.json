@@ -1,0 +1,116 @@
+[
+  {
+    "name": "gate: rule 1 before 2: closeWhen is read before presence off",
+    "file": "presence.b",
+    "find": "  if p[\"enabled\"] != true\n    f[\"whenOff\"] or \"closed\"\n  elsif closing?(f, hosts)\n    \"closed\"\n",
+    "replace": "  if closing?(f, hosts)\n    \"closed\"\n  elsif p[\"enabled\"] != true\n    f[\"whenOff\"] or \"closed\"\n"
+  },
+  {
+    "name": "gate: rule 2 before 3: needs none opens before closeWhen",
+    "file": "presence.b",
+    "find": "  elsif closing?(f, hosts)\n    \"closed\"\n  elsif f[\"needs\"] == \"none\"\n    \"open\"\n",
+    "replace": "  elsif f[\"needs\"] == \"none\"\n    \"open\"\n  elsif closing?(f, hosts)\n    \"closed\"\n"
+  },
+  {
+    "name": "gate: rule 6 before 5: blind is read before a met gate",
+    "file": "presence.b",
+    "find": "  elsif satisfied?(f, hosts)\n    \"open\"\n  elsif blinded?(f, hosts)\n    f[\"whenBlind\"] or \"closed\"\n",
+    "replace": "  elsif blinded?(f, hosts)\n    f[\"whenBlind\"] or \"closed\"\n  elsif satisfied?(f, hosts)\n    \"open\"\n"
+  },
+  {
+    "name": "gate: whenOff defaults open",
+    "file": "presence.b",
+    "find": "f[\"whenOff\"] or \"closed\"",
+    "replace": "f[\"whenOff\"] or \"open\""
+  },
+  {
+    "name": "gate: whenBlind defaults open",
+    "file": "presence.b",
+    "find": "f[\"whenBlind\"] or \"closed\"",
+    "replace": "f[\"whenBlind\"] or \"open\""
+  },
+  {
+    "name": "gate: whenBlind is ignored",
+    "file": "presence.b",
+    "find": "f[\"whenBlind\"] or \"closed\"",
+    "replace": "\"closed\""
+  },
+  {
+    "name": "gate: presence off is ignored",
+    "file": "presence.b",
+    "find": "  if p[\"enabled\"] != true\n",
+    "replace": "  if false\n"
+  },
+  {
+    "name": "gate: default trust is declared",
+    "file": "presence.b",
+    "find": "trust = f[\"trust\"] or \"reachable\"\n  ok?",
+    "replace": "trust = f[\"trust\"] or \"declared\"\n  ok?"
+  },
+  {
+    "name": "gate: declared meets reachable trust",
+    "file": "presence.b",
+    "find": "state == \"declared\" and trust == \"declared\"",
+    "replace": "state == \"declared\""
+  },
+  {
+    "name": "gate: over-budget meets trust",
+    "file": "presence.b",
+    "find": "state == \"reachable\" or state",
+    "replace": "state == \"reachable\" or state == \"over-budget\" or state"
+  },
+  {
+    "name": "gate: needs any counts the session",
+    "file": "presence.b",
+    "find": "h[\"host\"] != SESSION",
+    "replace": "true"
+  },
+  {
+    "name": "gate: a grade is not a requirement match",
+    "file": "presence.b",
+    "find": "member?(req, h[\"grades\"] or []) or",
+    "replace": "false or"
+  },
+  {
+    "name": "gate: a model is not a requirement match",
+    "file": "presence.b",
+    "find": "member?(req, h[\"models\"] or [])\n",
+    "replace": "false\n"
+  },
+  {
+    "name": "gate: match any needs every requirement",
+    "file": "presence.b",
+    "find": "elsif f[\"match\"] == \"any\"\n    any?(ok?, reqs)",
+    "replace": "elsif f[\"match\"] == \"any\"\n    every?(ok?, reqs)"
+  },
+  {
+    "name": "gate: match all needs one requirement",
+    "file": "presence.b",
+    "find": "  else\n    every?(ok?, reqs)",
+    "replace": "  else\n    any?(ok?, reqs)"
+  },
+  {
+    "name": "gate: closeWhen closes on any state",
+    "file": "presence.b",
+    "find": "        member?(h[\"state\"], %w[declared reachable])",
+    "replace": "        true"
+  },
+  {
+    "name": "gate: blind counts when the requirement is met",
+    "file": "presence.b",
+    "find": "not met?(r, hosts, trust) and\n",
+    "replace": "true and\n"
+  },
+  {
+    "name": "gate: any blind host counts, whatever it could satisfy",
+    "file": "presence.b",
+    "find": "any?((h) -> could?(r, h) and h[\"state\"] == \"blind\", hosts)",
+    "replace": "any?((h) -> h[\"state\"] == \"blind\", hosts)"
+  },
+  {
+    "name": "gate: no requirement is satisfied",
+    "file": "presence.b",
+    "find": "  if reqs == []\n    false\n",
+    "replace": "  if reqs == []\n    true\n"
+  }
+]

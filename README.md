@@ -27,6 +27,29 @@ BLUE_PATH=bidamas blue test bidamas/settei/settei.b
 
 `nix flake update blue` takes a new blue.
 
+## Model presence
+
+`settei::presence` reports which model hosts a program can reach (the model-socket contract's `ModelPresence`, revision 1.2) and gates features on it. Probes are passive: they read the environment names the config names and the metadata of the files it names. A key file is checked for existence and readability, never read. `ANTHROPIC_API_KEY` is never a source.
+
+A program turns it on in its core model and its config:
+
+```
+model = {port: settei::knob(8080), models: settei::presence_group()}
+s = settei::settle("app", model, doc, lookup)
+s[:config].models.claude.state
+settei::presence::gate({"needs" => ["claude"], "trust" => "declared"}, settei::presence::of(s[:config].models))
+```
+
+The group is off by default: nothing is probed and every `state` stays `off`. `APP_MODELS__ENABLED=true` (or `models.enabled: true` in the file, or `--models-enabled`) turns it on. Each `state` knob is set only by the `:detected` layer, the lowest layer, and `sources` records `:detected`. A model without the group settles exactly as before.
+
+The contract's vectors and schema are vendored under `bidamas/settei/presence/fixtures/`, pinned by the contract's `CONTRACT.b3`. The contract's types (closed sets, `problems_*`, `decode_*`) are generated into `settei::presence::contract` and never edited by hand; `checks.presence-contract-fresh` fails when they drift from the schema. Regenerate them:
+
+```
+nix run github:pleme-io/forge-gen -- render --target blue-types \
+  --input bidamas/settei/presence/fixtures/model-socket.schema.yaml \
+  --out bidamas/settei/presence/contract/contract.b --package contract
+```
+
 ## The live-config gate
 
 `gen/live-gate.b` counts config read outside the live reducer model (the live-config design, plan row 6) per rule and file, and judges the counts with hadome against a baseline (`--baseline PATH`, default `live-config.baseline` in the working directory). The fleet's baseline names every repository, so it is kept outside this public repository: a new key or a grown count is red, a fall is red until banked.

@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "bluefile_b3": "b3:510498225943c49d1e0315c51def3257c1874b501475fdc685f320462d068c19",
+  "bluefile_b3": "b3:86052a5505d970098a48d5495e65ff1ddd42d43156038f4af67cf2c94b273c04",
   "manifest": {
     "schema": 1,
     "name": "settei",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "needs": {
       "deeta": "^0.1.0",
       "fairu": "^0.1.0",

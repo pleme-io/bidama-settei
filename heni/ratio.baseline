@@ -1,8 +1,10 @@
-heni-caught: settei 21
-heni-total: settei 21
+heni-caught: settei 24
+heni-total: settei 24
 heni-caught: settei/control 27
 heni-total: settei/control 27
 heni-caught: settei/gate 16
 heni-total: settei/gate 16
 heni-caught: settei/live 16
 heni-total: settei/live 16
+heni-caught: settei/presence 19
+heni-total: settei/presence 19

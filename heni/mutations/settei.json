@@ -14,8 +14,8 @@
   {
     "name": "the environment is read before the file",
     "file": "settei.b",
-    "find": "def layers()\n  %i[file env flag]",
-    "replace": "def layers()\n  %i[env file flag]"
+    "find": "def layers()\n  %i[detected file env flag]",
+    "replace": "def layers()\n  %i[detected env file flag]"
   },
   {
     "name": "a value under its floor stands",
@@ -124,5 +124,23 @@
     "file": "settei.b",
     "find": "{app: drop_at(doc, [:live]), switch:",
     "replace": "{app: doc, switch:"
+  },
+  {
+    "name": "detection is never offered",
+    "file": "settei.b",
+    "find": "      k[:detect](doc, lookup, p)\n",
+    "replace": "      nil\n"
+  },
+  {
+    "name": "the detected pass is skipped",
+    "file": "settei.b",
+    "find": "if any?((r) -> r[:knob][:detect] != nil, rows)",
+    "replace": "if false"
+  },
+  {
+    "name": "a detected state reads its group from the wrong place",
+    "file": "settei.b",
+    "find": "settei::presence::host_state(below, lookup, at, readers)",
+    "replace": "settei::presence::host_state({}, lookup, at, readers)"
   }
 ]
