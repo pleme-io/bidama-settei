@@ -465,6 +465,43 @@ def discovered_path(app)
 end
 
 @doc """
+named_layers: the files that layer one named document of an app (a keymap, a theme) the shikumi way, lowest first: /etc/<app>/<stem>.<ext> ranked :distribution, then the operator's file ranked :operator — <APP>_<STEM> when set, else $XDG_CONFIG_HOME/<app>/<stem>.<ext>, else ~/.config/<app>/<stem>.<ext>. Only files that exist are answered, each {rank:, path:}.
+
+    named_layers("zz-no-such-app", "keys", "tlisp") #=> []
+"""
+def named_layers(app, stem, ext)
+  named_rows(
+    app,
+    "#{stem}.#{ext}",
+    [getenv(env_name(app, [stem])), getenv("XDG_CONFIG_HOME"), getenv("HOME")]
+  )
+end
+
+def named_rows(app, name, env)
+  operator = find(
+    [
+      env[0],
+      if env[1].nil?
+        nil
+      else
+        "#{env[1]}/#{app}/#{name}"
+      end,
+      if env[2].nil?
+        nil
+      else
+        "#{env[2]}/.config/#{app}/#{name}"
+      end
+    ],
+    (p) -> p != nil and is_file?(p)
+  )
+  rows = [
+    {rank: :distribution, path: "/etc/#{app}/#{name}"},
+    {rank: :operator, path: operator}
+  ]
+  filter((r) -> r[:path] != nil and is_file?(r[:path]), rows)
+end
+
+@doc """
 prescribed: the JSON settings of the file at path, the defaults an app is prescribed; a nil path raises :no_defaults naming the app's <APP>_DEFAULTS.
 
     caught(() -> prescribed("zz-app", nil)).kind #=> :no_defaults
@@ -494,7 +531,7 @@ formats: the config file formats by the name <APP>_CONFIG_FORMAT or opts[:format
     formats["json"] #=> :json
 """
 def formats()
-  {"yaml" => :yaml, "json" => :json}
+  {"yaml" => :yaml, "json" => :json, "tlisp" => :tlisp}
 end
 
 @doc """
@@ -516,7 +553,7 @@ def file_format(app, opts)
   if format.nil?
     raise(
       :bad_option,
-      "#{to_s(chosen)} is not a config file format; the formats are yaml and json"
+      "#{to_s(chosen)} is not a config file format; the formats are yaml, json and tlisp"
     )
   end
   format
@@ -530,7 +567,11 @@ file_doc: the document a config file holds, parsed in its format.
     file_doc(p, :json) #=> {"port" => 81}
 """
 def file_doc(path, format)
-  deeta::parse(read_file(path), format)
+  if format == :tlisp
+    read_forms(read_file(path))
+  else
+    deeta::parse(read_file(path), format)
+  end
 end
 
 @doc """
@@ -604,7 +645,7 @@ test "read settles defaults with no file and no environment, with or without opt
 end
 
 test "formats names yaml and json and nothing else"
-  assert formats == {"yaml" => :yaml, "json" => :json}
+  assert formats == {"yaml" => :yaml, "json" => :json, "tlisp" => :tlisp}
   assert formats["toml"].nil?
 end
 
@@ -5205,4 +5246,18 @@ test "the live switch is set at start only: flipping it later is refused alone, 
       "net.port" => 8080,
       "retries" => 3
     }
+end
+
+test "a named document layers system then operator, and reads as tatara-lisp"
+  dir = temp_dir("settei-named")
+  mkdir_p(path_join(dir, "zz-keys-app"))
+  write_file(
+    path_join(dir, "zz-keys-app/keys.tlisp"),
+    "(mode normal (bind \"zz\" home))"
+  )
+  rows = named_rows("zz-keys-app", "keys.tlisp", [nil, dir, nil])
+  assert count(rows) == 1
+  assert rows[0][:rank] == :operator
+  assert to_s(file_doc(rows[0][:path], :tlisp)[0][0]) == "mode"
+  assert named_rows("zz-keys-app", "keys.tlisp", [nil, nil, nil]) == []
 end
