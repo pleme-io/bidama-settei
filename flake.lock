@@ -17,11 +17,11 @@
         "tatara-rust-ast": "tatara-rust-ast"
       },
       "locked": {
-        "lastModified": 1797595120,
-        "narHash": "sha256-FBIjWeYNGKwqLez9+whGc86bNaYKVyFuXBbOJSrApW8=",
+        "lastModified": 1797820643,
+        "narHash": "sha256-XL+wg1Bzn58dQrZwCAeeAoNvlE7kfL1PRnpBYds7914=",
         "owner": "pleme-io",
         "repo": "blue",
-        "rev": "319c64a1a39d5c93b6404c9446a1df9678c8ae77",
+        "rev": "b89fb27e2f2e6b5d9addea7670731179e390256b",
         "type": "github"
       },
       "original": {
@@ -33,17 +33,17 @@
     "blue-stage0": {
       "flake": false,
       "locked": {
-        "lastModified": 1797241402,
-        "narHash": "sha256-4DAGaJSHXUON5RY77CYZLMI/NsYewfzetzW6ElgjoEo=",
+        "lastModified": 1797820214,
+        "narHash": "sha256-UrQ9Gn9XZkhShOq6inzRsOS1DB6QczbajahVVVpJ8vo=",
         "owner": "pleme-io",
         "repo": "blue",
-        "rev": "c70ffe3d8fc869806e7346a3a3c3fd4972739eec",
+        "rev": "0e1b61ed3bacf3c19ad2d0e535c454f91a006591",
         "type": "github"
       },
       "original": {
         "owner": "pleme-io",
+        "ref": "v0.0.308",
         "repo": "blue",
-        "rev": "c70ffe3d8fc869806e7346a3a3c3fd4972739eec",
         "type": "github"
       }
     },
