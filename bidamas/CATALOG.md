@@ -341,8 +341,8 @@ settei (設定) — configuration, blue's shikumi: a program's core model of kno
 | `settei::presence::contract::kind_of(value)` |  |  |  | kind_of: the JSON kind of a value. |
 | `settei::presence::contract::text_problems(value, path, rules)` |  |  |  | text_problems: why a value is not a string that meets its rules (exact, min_length, pattern with matches, one_of). |
 | `settei::presence::contract::integer_problems(value, path, minimum)` |  |  |  | integer_problems: why a value is not an integer at or above a minimum (nil for none). |
-| `settei::presence::contract::boolean_problems(value, path)` |  |  |  | boolean_problems: why a value is not a boolean. |
-| `settei::presence::contract::free_problems(value, path)` |  |  |  | free_problems: why a value is not an object of any shape. |
+| `settei::presence::contract::kind_problems(value, path, fits, noun)` |  |  |  | kind_problems: why a value is not of one JSON kind: fits asks the kind and noun names it, as "a boolean" or "an object". |
+| `settei::presence::contract::anything_problems(_value, _path)` |  |  |  | anything_problems: no value is refused; the empty schema admits every JSON value. |
 | `settei::presence::contract::list_problems(value, path, minimum, label, each)` |  |  |  | list_problems: why a value is not a list of at least a minimum of entries, each checked at its label ("" names it an entry of the path). |
 | `settei::presence::contract::dict_problems(value, path, each)` |  |  |  | dict_problems: why a value is not an object whose every value passes a check, each at its key. |
 | `settei::presence::contract::sum_problems(value, path, noun, arms)` |  |  |  | sum_problems: why a value fits none of the arms of a oneOf, each arm a JSON kind and its check. |

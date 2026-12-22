@@ -2388,11 +2388,11 @@
         "substrate": "substrate_3"
       },
       "locked": {
-        "lastModified": 1797896544,
-        "narHash": "sha256-lR5CV76nw7ynB0EOZZzRvqJVZSQv4Gw7kqFDcxXZx0Y=",
+        "lastModified": 1797918685,
+        "narHash": "sha256-xoBR4hFipW4m6V0+2efI6MJr/2Sda7/yc9Py300rXIo=",
         "owner": "pleme-io",
         "repo": "forge-gen",
-        "rev": "9fcd8caa3a1c7d7f5653ed2e4e5782b2400f9abd",
+        "rev": "51395ca6e18c706a252ba7020b8cd8075b0da4b8",
         "type": "github"
       },
       "original": {
