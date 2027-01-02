@@ -23,6 +23,9 @@ use("retsu", %i[is_empty size])
 use("settei/gate")
 use("shisutemu", [:read_or])
 
+@doc """
+KIND: The name of the rows this gate records.
+"""
 KIND = "live-config"
 
 @doc """
@@ -408,10 +411,16 @@ def judge(args)
   end
 end
 
+@doc """
+main: Runs the gate, and exits with its verdict.
+"""
 def main()
   exit_with(run(argv))
 end
 
+@doc """
+fixture: Writes files into a directory for a test.
+"""
 def fixture(dir, files)
   map(
     fn(f)

@@ -10,10 +10,19 @@ use("moji", [:trim])
 use("retsu", %i[flat_map is_empty last size])
 use("shisutemu", [:read_or])
 
+@doc """
+CAUGHT: The ledger row that says how many mutants the tests caught.
+"""
 CAUGHT = "heni-caught"
 
+@doc """
+TOTAL: The ledger row that says how many mutants there are.
+"""
 TOTAL = "heni-total"
 
+@doc """
+RECORD: The command that records the mutants that stand.
+"""
 RECORD = "blue gen/heni-gate.b record"
 
 @doc """
@@ -216,6 +225,9 @@ def record(receipt)
   end
 end
 
+@doc """
+main: Records the mutants that stand, with the reason given for it.
+"""
 def main()
   if argv_get(0) == "record"
     at = position("--receipt", argv)
@@ -243,6 +255,9 @@ test "every package holds its recorded caught ratio"
   assert is_empty(bad)
 end
 
+@doc """
+fixture_run: A run's result from pairs of a number and a verdict, for the tests.
+"""
 def fixture_run(verdicts)
   {
     control: 0,
